@@ -1125,7 +1125,11 @@ class Creator:
             if spec and spec.get('row') is not None and q in ('unique', 'set'):
                 row = (v.uniques if q == 'unique' else v.set_items)[spec['row']]
             code = ((spec or {}).get('code') or '').strip()
-            return ilvl_range(v, code, QUALITY_ID.get(q, 2), row) or (1, 110)
+            lo, hi = ilvl_range(v, code, QUALITY_ID.get(q, 2), row) or (1, 110)
+            if q == 'crafted':                   # a cube output: int(clvl * plvl / 100) + int(base ilvl * ilvl / 100)
+                hi = min(hi, mxl_legit.craft_ilvl_cap())   # (stock 50/50: 98; the D2O server rejects more)
+                lo = min(lo, hi)
+            return lo, hi
         except Exception:
             return (1, 110)
 

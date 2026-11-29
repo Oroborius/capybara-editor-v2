@@ -95,6 +95,18 @@ def _finding(item, rule, detail, severity=IMPOSSIBLE):
     return Finding(item, rule, detail, severity)
 
 
+def craft_ilvl_cap():
+    """The highest item level a crafted item can have (1.14d PlrTrade.cpp:850 cube output: int(clvl * plvl / 100) +
+    int(base ilvl * ilvl / 100), CubeMain plvl / ilvl; stock 50/50: 49 + 49 = 98 at clvl 99 and base ilvl 99) - the
+    D2O server's craft_ilvl_cap, over every enabled crafting recipe."""
+    try:
+        from d2bt.itemgen import craft_ilvl_cap as cap        # d2bt 3b379f6: the server's own rule ('craft-ilvl')
+        caps = [cap(r) for r in _validator().crafts]
+        return max(caps) if caps else 98
+    except Exception:
+        return 98
+
+
 def check_character(data):
     """Findings of the bytes of a .d2s (an unreadable save counts as hacked, like the server)."""
     import os

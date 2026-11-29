@@ -6,6 +6,7 @@ snapshot. An empty result establishes only that these checks passed.
 from collections import Counter, defaultdict
 from dataclasses import dataclass, replace
 from functools import lru_cache
+import os
 from pathlib import Path
 import re
 import unicodedata
@@ -14,7 +15,7 @@ from ..binfmt import bin2txt
 from ..binfmt.txt2bin import read_txt
 from ..itemgen import (
     affix_count_limits, affix_level, affix_level_matches, allowed, class_compatible,
-    coerced_quality, craft_affix_minimum,
+    coerced_quality, craft_affix_minimum, craft_ilvl_cap,
     craft_properties, craft_recipes, ethereal_allowed, properties, runeword_matches, saved_socket_limit,
     socket_limit, superior_candidates, unique_upgrade,
 )
@@ -33,6 +34,10 @@ from .data import game_tables, runeword_strings
 STAT_REWARDS = {17: 5}  # Lam Esen's Tome
 SKILL_REWARDS = {1: 1, 9: 1, 25: 2}  # Den of Evil, Radament, Izual
 STASH_GOLD_CAP = 2500000  # 1.14d
+
+
+# itemstatcost per-level stats (op 2, param 3: value * level / 8) that feed the saved life/mana/stamina layers
+PER_LEVEL_VITALS = {216: (7, 'flat'), 217: (9, 'flat'), 242: (11, 'flat'), 223: (3, 'attr'), 222: (1, 'attr')}
 
 
 @dataclass(frozen=True)
@@ -57,7 +62,11 @@ def flatten(items):
 
 
 def stock_dir():
-    for root in Path(__file__).resolve().parents:
+    # the source tree, and where a packaged AppImage file lives (its code runs from a temporary mount)
+    roots = list(Path(__file__).resolve().parents)
+    if os.environ.get('APPIMAGE'):
+        roots += list(Path(os.environ['APPIMAGE']).resolve().parents)
+    for root in roots:
         stock = root / 'ref' / 'patches' / 'patch114d_bins'
         if (stock / 'magicprefix.txt').is_file():
             return stock
@@ -469,6 +478,10 @@ class Validator:
                 report('craft', 'no enabled crafted recipe for this base')
             else:
                 variants = [mods + fixed for fixed in crafts]
+                cap = max(craft_ilvl_cap(row) for row in craft_recipes(self.crafts, item.code, base, types))
+                if item.ilvl > cap:
+                    report('craft-ilvl', f'crafted item level {item.ilvl} exceeds {cap} '
+                                         '(character level * plvl% + base item level * ilvl%, at most 99 each)')
 
         max_sockets = socket_limit(base, base_type, item.ilvl)
         if q in (4, 5, 6, 7, 8):
@@ -570,8 +583,9 @@ class Validator:
         gain = {7: 20 * 256 * sum(diff[20] & 1 for diff in char.quests), 9: 0, 11: 0}  # Potion of Life, Golden Bird
         percent = {7: 0, 9: 0}
         item_attr = {1: 0, 3: 0}
-        buffs = self._buff_slots(char.cls)
-        unbounded = any(points for i, points in enumerate(char.skills) if i in buffs)
+        # Buffs (Vigor, Battle Orders, Oak Sage) live in state stat lists and are never written to the saved base
+        # layer (D2MOO STATLIST_GetBaseStatsData), so skill points in them grant no allowance.
+        extra_attr = {1: 0, 3: 0}
         for item in flatten(char.items):
             for sid, _, value in item.stats + item.runeword_stats + [t for s in item.set_stats.values() for t in s]:
                 if sid in gain:
@@ -580,11 +594,17 @@ class Validator:
                     item_attr[sid] += value
                 elif sid in (76, 77):
                     percent[7 if sid == 76 else 9] += value
-                elif sid >= 214:
-                    unbounded = True  # per-level and other scripted bonuses
-        gain[7] += item_attr[3] * to_int(row.get('lifepervitality')) * 64
-        gain[11] += item_attr[3] * to_int(row.get('staminapervitality')) * 64
-        gain[9] += item_attr[1] * to_int(row.get('manapermagic')) * 64
+                elif sid in PER_LEVEL_VITALS:
+                    # op 2 / param 3 in itemstatcost: value * character level / 8, at most
+                    target, kind = PER_LEVEL_VITALS[sid]
+                    bonus = value * level // 8
+                    if kind == 'attr':
+                        extra_attr[target] += bonus     # allowance only: the saved attribute need not include it
+                    else:
+                        gain[target] += bonus * 256
+        gain[7] += (item_attr[3] + extra_attr[3]) * to_int(row.get('lifepervitality')) * 64
+        gain[11] += (item_attr[3] + extra_attr[3]) * to_int(row.get('staminapervitality')) * 64
+        gain[9] += (item_attr[1] + extra_attr[1]) * to_int(row.get('manapermagic')) * 64
         # Quarter-point gains: 64 units of the 8-bit fixed point per quarter. Only Golden Bird touches these.
         grow = level - 1
         base_vit = max(start_vit, stats.get(3, 0) - item_attr[3])
@@ -604,14 +624,10 @@ class Validator:
                 yield Finding(char.name, 'vitals', f'max {label} {have / 256:g} is below the {expected[sid] / 256:g} '
                                                    f'a level {level} {row["class"]} can have')
             ceiling = (expected[sid] + gain[sid]) * (100 + percent.get(sid, 0)) // 100 + slack
-            if not unbounded and have > ceiling:
+            if have > ceiling:
                 yield Finding(char.name, 'vitals', f'max {label} {have / 256:g} is above the {ceiling / 256:g} '
-                                                   f'a level {level} {row["class"]} can reach')
-
-    def _buff_slots(self, cls):
-        # Class skills that raise life or stamina while active (Vigor, Battle Orders, Oak Sage).
-        ids = {120, 149, 226}
-        return {i for i, sid in enumerate(self._class_skill_ids(cls)) if sid in ids}
+                                                   f'a level {level} {row["class"]} can reach',
+                              'suspicious' if sid == 11 else 'impossible')     # stamina: gear sources not all modelled
 
     def _class_skill_ids(self, cls):
         code = self.save_tables.class_codes[cls] if cls < len(self.save_tables.class_codes) else None

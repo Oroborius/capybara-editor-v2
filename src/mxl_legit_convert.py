@@ -442,6 +442,8 @@ def convert(blob, data):
     need = [int(m.group(1)) for f in before if f.rule == 'identity-level'
             for m in [re.search(r'requires item level (\d+)', f.detail)] if m]
     top = max([rec['ilvl'], *need]) if need else rec['ilvl']
+    if rec['quality'] == 'crafted' and top > mxl_legit.craft_ilvl_cap():
+        top = mxl_legit.craft_ilvl_cap()                # a cube output (D2O: "crafted item level 99 exceeds 98")
     if not 1 <= top <= 110 or top != rec['ilvl']:
         new_level = min(max(top, 1), 110)           # the dev kit's ilvl_range: 1..110, a set / unique row's lvl least
         changes.append(f"item level {rec['ilvl']} -> {new_level}")

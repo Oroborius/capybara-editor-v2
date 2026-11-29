@@ -237,6 +237,12 @@ def properties(row, pattern, ids):
             yield tuple(row.get(key, '') for key in keys)
 
 
+def craft_ilvl_cap(row):
+    """PlrTrade.cpp:850 cube output level: int(clvl * plvl / 100) + int(base ilvl * ilvl / 100), the stock
+    plvl/ilvl 50/50 meaning int(clvl/2) + int(base ilvl/2): at most 49 + 49 = 98 for clvl 99 and ilvl 99."""
+    return 99 * number(row.get('plvl')) // 100 + 99 * number(row.get('ilvl')) // 100
+
+
 def craft_recipes(rows, code, base, types):
     """PlrTrade.cpp:123 cube input match and :579 output dispatch.
     CubeMain: enabled, input 1 and output. Bases: normcode/ubercode/ultracode.

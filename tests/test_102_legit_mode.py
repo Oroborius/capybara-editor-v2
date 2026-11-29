@@ -414,7 +414,7 @@ class _Defaults:
 
     def make(self, spec, how='max', ilvl=99):
         import mxl_creator_gui as CG
-        spec['ilvl'] = max(spec['ilvl'], ilvl)
+        spec['ilvl'] = min(max(spec['ilvl'], ilvl), self.cr.max_ilvl(spec))   # crafts stop at 98 (cube output)
         CG.CreatorWindow.prepare_defaults(self, spec)
         self.add_affixes(spec)
         self.cr.roll(spec, how)
@@ -1778,5 +1778,47 @@ def legit_mode_marks_a_second_annihilus_in_the_stash():
                 'the first copy (inventory) stays clean')
     finally:
         mxl_legit.set_enabled(False)
+
+
+@T.test
+def crafted_items_stop_at_the_cube_output_level():
+    """D2O server: "crafted item level 99 exceeds 98" (players' crafted amulet, gloves, ring made here). A craft's
+    level is int(clvl * plvl / 100) + int(base ilvl * ilvl / 100) (CubeMain 50/50: 98 at most). The creator stops at
+    98, Legit Mode flags more, Convert lowers it."""
+    need()
+    import mxl_legit
+    import mxl_legit_convert as LC
+    from mxl_creator import CreateError, build_blob, decode_blob
+    from mxl_rc_menu import _creator_for
+    if not mxl_legit.prepare():
+        T.skip('stock tables unavailable')
+    T.eq(mxl_legit.craft_ilvl_cap(), 98, 'the stock crafts: 49 + 49')
+    win = T.chartab()
+    cr = _creator_for(win)
+    spec = cr.new_spec('crafted', 'amu ')
+    T.eq(cr.max_ilvl(spec), 98, 'the creator offers up to 98')
+    spec['craft'] = cr.craft_choices('amu ')[0][0]
+    names = cr.rare_name_choices('amu ')
+    spec['rare_names'] = (names['rareprefix'][0][0], names['raresuffix'][0][0])
+    spec['ilvl'] = 99
+    try:
+        cr.build(spec)
+        T.check(False, 'item level 99 is refused for a craft')
+    except CreateError:
+        pass
+    spec['ilvl'] = 98
+    cr.reroll_crafted(spec)
+    cr.roll(spec, 'max')
+    blob, _r = cr.build(spec)
+    T.eq(mxl_legit.impossible(mxl_legit.check_item(blob)), [], 'a craft at 98 is legit')
+    rec, kids = decode_blob(blob, win.data)
+    rec['ilvl'] = 99
+    bad = build_blob(rec, kids, win.data, preserve_stat_order=True)
+    found = [f.detail for f in mxl_legit.impossible(mxl_legit.check_item(bad))]
+    T.check(any(x.startswith('crafted item level 99 exceeds 98') for x in found), f'Legit flags 99: {found}')
+    res = LC.convert(bad, win.data)
+    T.check(res.blob is not None and 'item level 99 -> 98' in res.changes, f'Convert: {res.changes}')
+    T.eq(decode_blob(res.blob, win.data)[0]['ilvl'], 98, 'lowered to 98')
+    T.eq(mxl_legit.impossible(mxl_legit.check_item(res.blob)), [], 'legit after Convert')
 
 T.main(globals())
