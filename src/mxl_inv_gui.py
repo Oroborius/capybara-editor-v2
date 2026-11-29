@@ -21,7 +21,7 @@ from mxl_format import FormatError
 from mxl_gui_detail import item_color, LAYERS_SHOWN
 from mxl_gfx import icon_layers, icon_name, ICON_CELL
 from paths import ICONS_DIR
-from mxl_tooltip import requirements_unmet
+from mxl_char_gui import requirements_unmet   # the real level, not the masked one
 from mxl_theme import BG, GRID_LINE, EMPTY, CELL_OK, CELL_KO, SELECTION, DROP_OK, DROP_KO, blend
 import mxl_char as MC
 from mxl_char import Character, CharError, INV_W, INV_H, MERC_SLOTS, SLOT_NAMES, slot_name

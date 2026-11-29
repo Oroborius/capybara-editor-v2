@@ -1747,4 +1747,69 @@ def a_header_only_save_says_what_is_wrong():
     except FormatError as e:
         T.check('only the start of a character' in str(e), str(e))
 
+
+@T.test
+def equippable_uses_the_real_level_not_the_masked_one():
+    """Tester (Fedora): the editor took the header's masked level (12 on a level-127 character) for the
+    requirements: gear was marked unusable. The real level (stat 12) counts."""
+    if not AVAILABLE:
+        T.skip('vanilla game data or sample character is unavailable')
+    import os
+    import mxl_mock as M
+    import mxl_tabs
+    from mxl_char_gui import requirements_unmet
+    from mxl_tooltip import requirements_unmet as host_unmet
+    from mxl_rc_menu import _creator_for
+    from mxl_save import blob_item
+    win = T.chartab()
+    raw, _P = M.generate('mock_high', 'ZzMasked', allow_invalid_name=True)
+    raw = bytearray(raw)
+    raw[0x2B] = 12                                        # the masked display level
+    path = os.path.join(os.path.dirname(win.ch.path), 'ZzMasked.d2s')
+    with open(path, 'wb') as f:
+        f.write(raw)
+    try:
+        win.app.select_character('ZzMasked', win.app.view.get())
+        T.pump(10)
+        cw = mxl_tabs.built_owner('Character')
+        T.eq((cw.ch.level, cw.ch.field('level')), (12, 127), 'masked 12, real 127')
+        char = win.app.char
+        cr = _creator_for(cw)
+        row = next(k for k, label, _r in cr.uniques() if label.startswith('Harlequin Crest'))
+        blob, _r = cr.build(cr.new_spec('unique', None, row))
+        it = blob_item(blob, win.data)
+        T.check(host_unmet(it, win.data, char), 'at the masked level 12 the level 62 helm would be refused')
+        T.check(not requirements_unmet(it, win.data, char), 'at the real level 127 it is equippable')
+    finally:
+        os.remove(path)
+
+
+@T.test
+def extras_window_keeps_its_layout_at_a_bigger_text_size():
+    """Tester (Fedora, text size 150 %): the Extras window's Magic pane showed empty bars - the zoom scaled its
+    fixed Hero Editor layout. The Extras window is left out of the zoom."""
+    if not AVAILABLE:
+        T.skip('vanilla game data or sample character is unavailable')
+    import tkinter as tk
+    import mxl_mock_zoom as Z
+    import mxl_vanilla_he_extras as X
+    win = T.chartab()
+    try:
+        Z.set_text_size(1.5)
+        T.pump(5)
+        e = next(x for x in win.ch.items if x.it.get('stats'))
+        X.open_extras(win, e, 'Magic')
+        T.pump(10)
+
+        def walk(w):
+            for c in w.winfo_children():
+                yield c
+                yield from walk(c)
+        top = next(w for w in walk(tk._default_root) if isinstance(w, tk.Toplevel) and w.title() == 'Extras')
+        T.check(getattr(top, '_capy_no_zoom', False), 'marked')
+        T.check(not any(hasattr(w, '_zoom_orig') for w in walk(top)), 'nothing inside was zoomed')
+        top.destroy()
+    finally:
+        Z.set_text_size(1.0)
+
 T.main(globals())

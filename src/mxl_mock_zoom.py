@@ -166,7 +166,7 @@ class Zoom:
 
     def _walk(self, w, z, only_new=False):
         for child in w.winfo_children():
-            if isinstance(child, tk.Menu):
+            if isinstance(child, tk.Menu) or getattr(child, '_capy_no_zoom', False):
                 continue
             fresh = not hasattr(child, '_zoom_orig')
             if fresh and isinstance(child, ttk.Widget):

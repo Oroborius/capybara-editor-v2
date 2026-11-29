@@ -177,6 +177,7 @@ def encode_modified(record, children, data):
 def open_extras(win, entry=None, group='Basic1'):
     win.sync_file()
     top = tk.Toplevel(win.top)
+    top._capy_no_zoom = True        # fixed Hero Editor layout: the text-size zoom squeezed its Magic pane to bars
     top.title('Extras')
     width, height = pixels(top, 681, 371)
     top.geometry(f'{min(width, top.winfo_screenwidth())}x{min(height, top.winfo_screenheight() - 24)}')

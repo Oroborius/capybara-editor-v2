@@ -13,7 +13,26 @@ import mxl_save
 from mxl_save import parse_stash, free_spot, edit_stash, item_blob, read_file, commit_file, EditError, STASH_PAGES
 from mxl_format import FormatError
 from mxl_gui_detail import setup_detail_tags, item_color, LAYERS_SHOWN
-from mxl_tooltip import requirements_unmet
+from mxl_tooltip import requirements_unmet as _host_requirements_unmet
+
+
+def requirements_unmet(it, data, char):
+    """The item's requirements against the character - with the REAL level (stat 12), not the header's masked
+    display level (tester: a level-127 mock with masked level 99 or less could not equip what it should)."""
+    try:
+        if char is not None and 'level' in char:
+            import mxl_tabs
+            cw = mxl_tabs.built_owner('Character')
+            ch = getattr(cw, 'ch', None)
+            if ch is not None and ch.level == char['level']:
+                real = int(ch.field('level'))
+                if real and real != char['level']:
+                    char = dict(char, level=real)
+    except Exception:
+        pass
+    return _host_requirements_unmet(it, data, char)
+
+
 from mxl_theme import BG, GRID_LINE, EMPTY, CELL_OK, CELL_KO, SELECTION, blend
 import mxl_char as MC
 from mxl_char import Character, CharError, SLOT_NAMES, MERC_SLOTS, INV_W, INV_H, WAYPOINTS, DIFFICULTIES
