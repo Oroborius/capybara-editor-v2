@@ -43,12 +43,27 @@ and stays open - mark the test `@T.test(xfail='what is wrong')` with a comment d
    |---|---|---|
    | `MXL_TEST_USER_DIR` | `/tmp/opencode/fakehome` | an editor user folder: `data/` with the extracted game tables (`itemstatcost.bin` and the other `*.bin`, `string.tbl`, `expansionstring.tbl`, `patchstring.tbl`, `data/items/*.png`), optionally `settings.json` (its `game_dir` is used for the game-art panels) and `ui_art/`. It is what the editor creates in `~/.local/share/MXL Capybara Editor` after its first start with the game folder set. |
    | `MXL_TEST_SAVE_DIR` | `/tmp/opencode/fakesaves` | a **copy** of a Median XL save folder: at least one `<Name>.d2s` with its `<Name>.stash` (and the companion files `.key .ma0 .map ...`), `_sharedstash.shared`. The richer the better: tests pick their items by property (an item with a roll below its maximum, a stackable item, an item with socketed items, a hired mercenary ...) and skip with a message when the sample has none. |
-   | `MXL_TEST_SAVE_DIR2` | `/tmp/claude-1000/honorific-sample` | optional: a save folder whose character holds an honorific (quality 9) item. Without it `12_honorific` is skipped. |
+   | `MXL_TEST_SAVE_DIR2` | `/tmp/claude-1000/honorific-sample` | optional: a save folder with a character holding an honorific (quality 9) item for `12_honorific` and a stash with a socketed runeword for `64_gui_inspect_library` and `67_gui_library_bitedit`. |
    | `MXL_TEST_SAVE_DIR3` | `.cache/samples/owlie` (this checkout, else the main checkout's) | optional: a copy of test-druid's save folder (Druid level 81), whose stat screen numbers were read off in-game screenshots. Without it `59_statscreen_ingame` is skipped. |
    | `MXL_TEST_TMP` | system temp folder | where the session folder is made (falls back to `.cache/test-tmp` when the temp filesystem has less than 400 MB free) |
    | `BASE_DIR` | first folder of `.cache/base/` | the base exe + `_internal/` for the packaging tests (skipped without it) |
 
    A missing fixture is not an error: the tests that need it are reported as `SKIP` with the reason.
+
+### Generate the Library sample
+
+With the AppDir built and `MXL_TEST_USER_DIR` and `MXL_TEST_SAVE_DIR` set to the test fixtures, generate a second
+sample from a sanitized Median XL stash. The script reads 12 items from the first page and creates a character
+with an honorific item, plus a stash containing an honorific item and a socketed runeword. Use a new output
+directory inside `.cache`.
+
+```sh
+dist/linux/AppDir/opt/python/bin/python3.10 tests/make_library_sample.py \
+  "$MXL_TEST_USER_DIR" "$MXL_TEST_SAVE_DIR" .cache/library-sample
+export MXL_TEST_SAVE_DIR2="$PWD/.cache/library-sample"
+tools/run_tests.sh -k 64_gui_inspect_library
+tools/run_tests.sh -k 67_gui_library_bitedit
+```
 
 ## Safety
 
