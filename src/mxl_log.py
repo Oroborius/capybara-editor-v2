@@ -107,6 +107,50 @@ def install():
     import atexit
     atexit.register(lambda: log.info('---- end'))
     _start_profile()
+    _start_watchdog()
+
+
+def _start_watchdog():
+    """A freeze watchdog: the window loop stamps a heartbeat every second; when it is more than 5 s old, a thread
+    writes the main thread's stack into the log (again every 10 s while it lasts) - a frozen editor that has to be
+    killed still says where it hung."""
+    try:
+        import time
+        import tkinter
+        import traceback
+        beat = {'t': time.monotonic(), 'root': None}
+        main_id = threading.main_thread().ident
+        o_init = tkinter.Tk.__init__
+
+        def init(self, *a, **k):
+            o_init(self, *a, **k)
+            if beat['root'] is None:
+                beat['root'] = self
+
+                def tick():
+                    beat['t'] = time.monotonic()
+                    try:
+                        self.after(1000, tick)
+                    except Exception:
+                        pass
+                self.after(1000, tick)
+        tkinter.Tk.__init__ = init
+
+        def watch():
+            last_report = 0.0
+            while True:
+                time.sleep(2)
+                if beat['root'] is None:
+                    continue
+                stuck = time.monotonic() - beat['t']
+                if stuck > 5 and time.monotonic() - last_report > 10:
+                    last_report = time.monotonic()
+                    frame = sys._current_frames().get(main_id)
+                    stack = ''.join(traceback.format_stack(frame)[-25:]) if frame else '(no frame)'
+                    log.warning('window not responding for %.0f s; the main thread is in:\n%s', stuck, stack.rstrip())
+        threading.Thread(target=watch, name='capy-watchdog', daemon=True).start()
+    except Exception as e:
+        log.warning('watchdog not started: %r', e)
 
 
 def _start_profile():
