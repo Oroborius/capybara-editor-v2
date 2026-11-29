@@ -293,4 +293,20 @@ def switch_mana_alone_makes_the_switch_and_resizing_keeps_the_text():
     finally:
         MG.set_mode(False)
 
+
+@T.test
+def one_box_per_aura_fills_level_and_mastery():
+    """The user: one check box per holy aura - ticked, the bit-cheapest level + mastery for the damage per source are
+    filled in. The presets keep their reference level (box off); typing a level / mastery is by hand."""
+    if not AVAILABLE:
+        T.skip('no 1.14d game data or sample character')
+    import mxl_mock as M
+    keys = {k for g, fs in M.FIELDS for k, *_r in fs}
+    T.check({'hf_auto', 'hsk_auto', 'hfire_auto'} <= keys and not {'hf_solve', 'hf_cap'} & keys, 'one box per aura')
+    pre = M.prefill('mock_high')
+    T.eq((pre['hf_auto'], pre['hf_level']), (False, 3100), 'the preset: its own level')
+    T.check(pre['hf_mast_pct'] > 0, 'its capping mastery shown')
+    auto = M.prefill('mock_high', hf_auto=True)
+    T.check(auto['hf_level'] != 3100 and auto['hf_mast_pct'] > 0, f'ticked: solved {auto["hf_level"]} / {auto["hf_mast_pct"]}')
+
 T.main(globals())

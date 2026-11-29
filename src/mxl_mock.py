@@ -1860,11 +1860,21 @@ def plan(preset='mock_high', name='Mock', **over):
     o = options(preset, **over)
     # damage targets per aura source (user): the level + mastery that reach it with the fewest bits
     o['aura_mast'] = {}
-    if over.get('hf_target') is not None and over.get('hf_solve') is None:
-        o['hf_solve'] = True
-    for lk, aid, tk, on in (('hfire_level', HOLY_FIRE, 'hfire_target', True), ('hsk_level', HOLY_SHOCK, 'hsk_target', True),
-                            ('hf_level', HOLY_FREEZE, 'hf_target', o['hf_solve'])):
-        if on and int(o[tk] or 0) > 0:
+    # one switch per aura ('<aura>_auto'): the level AND mastery that reach the damage per source with the fewest
+    # bits, filled in by the solver; off: the level and mastery % as typed (the user: one check box, not two)
+    if o.get('hf_auto') is None:                          # older inputs: hf_solve / a typed HF target; the presets
+        o['hf_auto'] = bool(o.get('hf_solve') or over.get('hf_target') is not None)   # keep their HF level (cap)
+    for k in ('hsk_auto', 'hfire_auto'):
+        if o.get(k) is None:
+            o[k] = True
+    for lk, mk, ak in (('hf_level', 'hf_mast_pct', 'hf_auto'), ('hsk_level', 'hsk_mast_pct', 'hsk_auto'),
+                       ('hfire_level', 'hfire_mast_pct', 'hfire_auto')):
+        if ak not in over and (over.get(lk) is not None or over.get(mk) is not None):
+            o[ak] = False                                 # a level / mastery typed by hand: by hand
+    for lk, aid, tk, ak, mk in (('hfire_level', HOLY_FIRE, 'hfire_target', 'hfire_auto', 'hfire_mast_pct'),
+                                ('hsk_level', HOLY_SHOCK, 'hsk_target', 'hsk_auto', 'hsk_mast_pct'),
+                                ('hf_level', HOLY_FREEZE, 'hf_target', 'hf_auto', 'hf_mast_pct')):
+        if o[ak] and int(o[tk] or 0) > 0:
             r = solve_aura_dmg(aid, int(o[tk]))
             if r is None:
                 raise PlanError(f'{AURA_NAMES[aid]}: no level reaches a damage of {o[tk]} per source', key=tk)
@@ -1872,8 +1882,8 @@ def plan(preset='mock_high', name='Mock', **over):
                 o['hf_sources'] = 1
             o[lk] = r['level']
             o['aura_mast'][aid] = r['mast']
-    for mk, aid in (('hf_mast_pct', HOLY_FREEZE), ('hsk_mast_pct', HOLY_SHOCK), ('hfire_mast_pct', HOLY_FIRE)):
-        if int(o.get(mk) or 0) > 0:                       # a mastery % typed by hand wins over the solver / HF cap
+            o[mk] = r['mast']                             # shown in the mastery box
+        elif not o[ak] and int(o.get(mk) or 0) > 0:       # by hand: the typed mastery %
             o['aura_mast'][aid] = int(o[mk])
     nl_est = sum(6 + (2 * JEWELS if g[4] else 0) for g in list(GEAR) + ([WEAPON] if o['weapon'] and not o['ith_weapon'] else [])) \
         + CHARM_COUNT - o['ith_inv']
@@ -2093,6 +2103,7 @@ def plan(preset='mock_high', name='Mock', **over):
             hf_mast = max(0, math.floor((Fraction(tgt) / base - 1) * 100))
             while base * (100 + hf_mast) / 100 > tgt:
                 hf_mast -= 1
+            o['hf_mast_pct'] = hf_mast                    # shown in the mastery box
     if HS:
         plan_auras.append((HOLY_SHOCK, int(o['hsk_level']), 'hsk', ('hsk', 'med', 'barbs', 'cover')))
     if o['thorns']:
@@ -2843,16 +2854,17 @@ FIELDS = (
                ('hf_level', 'Holy Freeze level', 'int', (0, UNCAPPED)),
                ('hf_sources', 'Holy Freeze sources', 'int', (0, 49)),
                ('hf_target', 'Holy Freeze damage per source', 'int', (0, ROLL)),
-               ('hf_solve', 'Holy Freeze: solve level from damage', 'bool', None),
-               ('hf_cap', 'Holy Freeze: cap damage with mastery', 'bool', None),
+               ('hf_auto', 'Holy Freeze: best level + mastery from damage', 'bool', None),
                ('hf_mast_pct', 'Holy Freeze mastery %', 'int', (0, UNCAPPED)),
                ('hsk_level', 'Holy Shock level', 'int', (0, UNCAPPED)),
                ('hsk_sources', 'Holy Shock sources', 'int', (0, 49)),
                ('hsk_target', 'Holy Shock damage per source', 'int', (0, ROLL)),
+               ('hsk_auto', 'Holy Shock: best level + mastery from damage', 'bool', None),
                ('hsk_mast_pct', 'Holy Shock mastery %', 'int', (0, UNCAPPED)),
                ('hfire_level', 'Holy Fire level', 'int', (0, UNCAPPED)),
                ('hfire_sources', 'Holy Fire sources', 'int', (0, 49)),
                ('hfire_target', 'Holy Fire damage per source', 'int', (0, ROLL)),
+               ('hfire_auto', 'Holy Fire: best level + mastery from damage', 'bool', None),
                ('hfire_mast_pct', 'Holy Fire mastery %', 'int', (0, UNCAPPED)))),
     ('Damage', (('damage', 'Smite PvP damage', 'int', (0, int(DMG_CAP_PVP))), ('smite_max', 'Max Smite', 'bool', None),
                 ('shield', 'Smite shield', 'choice', shield_choices),
@@ -2917,6 +2929,9 @@ HINTS = dict(tk='hard TK points 0-99 (default 31; 31: band 524288, 30: funky 104
              hfire_target='damage per Holy Fire source (PvM) to reach: the solver picks the level and fire mastery with the fewest bits (0 = off, the level field rules)',
              hsk_target='damage per Holy Shock source (PvM): the solver picks the level and lightning mastery with the fewest bits (0 = off)',
              hf_solve='solve the Holy Freeze level AND cold mastery for the Holy Freeze damage per source (instead of the level field)',
+             hf_auto='ticked: the level and cold mastery that reach the damage per source with the fewest bits are filled in',
+             hsk_auto='ticked: the level and lightning mastery that reach the damage per source with the fewest bits are filled in',
+             hfire_auto='ticked: the level and fire mastery that reach the damage per source with the fewest bits are filled in',
              hf_target='Holy Freeze damage per source (PvM), solves level and mastery; cap 8388607 (x 0.17 PvP)',
              hf_cap='cold mastery up to the per-source target (the clones: 43k-82k%)',
              thorns_target='Thorns return from a capped incoming hit, with the target ES up; '
@@ -2967,7 +2982,10 @@ def prefill(preset='mock_high', **over):
                   prayer_sources=P['expect_sources'].get(PRAYER, 0), stun=o['stun'], stun_pct=P['stun'], cls=CLASSES[o['cls']],
                   enemy_aura='preset', switch=o['switch'] or 'none', mana_b=int(o.get('mana_b') or 0),
                   damage=int(o['damage']), thorns=P['o']['thorns'], barbs=P['o']['barbs'], dtm=P['o']['dtm'],
-                  mana=P['o']['mana'], shield=shield_label(P['o']['shield']))
+                  mana=P['o']['mana'], shield=shield_label(P['o']['shield']),
+                  hf_auto=P['o']['hf_auto'], hsk_auto=P['o']['hsk_auto'], hfire_auto=P['o']['hfire_auto'],
+                  hf_mast_pct=P['o'].get('hf_mast_pct') or 0, hsk_mast_pct=P['o'].get('hsk_mast_pct') or 0,
+                  hfire_mast_pct=P['o'].get('hfire_mast_pct') or 0)
     if P['o'].get('mana_b') is not None:
         solved['mana_b'] = int(P['o']['mana_b'])
     out = {}
