@@ -38,6 +38,16 @@ POLL = 200               # ms: after a <Leave> with the pointer still inside, ho
 MARGIN = 6               # px: the tip keeps this far from the pointer
 
 
+def _wayland_session():
+    """An X11 client under a Wayland desktop (XWayland): a managed tip window gets a title bar there (KWin: the
+    hint showed as a window of its own, tester on KDE Plasma 6) - the override-redirect tip is used instead.
+    MXL_TIP_MANAGED=1 / 0 forces one or the other."""
+    force = os.environ.get('MXL_TIP_MANAGED')
+    if force in ('0', '1'):
+        return force == '0'
+    return bool(os.environ.get('WAYLAND_DISPLAY')) or os.environ.get('XDG_SESSION_TYPE', '').lower() == 'wayland'
+
+
 def tip_type():
     """MXL_TIP_TYPE=1: _NET_WM_WINDOW_TYPE_TOOLTIP on the window (X11); default off."""
     return os.environ.get('MXL_TIP_TYPE', '0').strip().lower() not in ('', '0', 'no', 'false', 'off')
@@ -64,7 +74,8 @@ class FloatTip:
     def __init__(self, master, build=None, gap=(18, 14, 14), within=None, alpha=None, bg='#000000', edge=None):
         from mxl_profile import is_median
 
-        self.managed = not is_median() and master.tk.call('tk', 'windowingsystem') == 'x11'
+        self.managed = (not is_median() and master.tk.call('tk', 'windowingsystem') == 'x11'
+                        and not _wayland_session())
         self.master = master
         self.build = build
         self.gap = gap

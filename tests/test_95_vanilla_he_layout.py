@@ -367,7 +367,12 @@ def vanilla_popups_survive_crossing_storms():
     top.geometry('480x300+80+80')
     owner = tk.Canvas(top, width=400, height=230)
     owner.pack()
-    tip = look.item_hint(top)
+    import os
+    os.environ['MXL_TIP_MANAGED'] = '1'                # the X11 desktop case (the runner looks like Wayland)
+    try:
+        tip = look.item_hint(top)
+    finally:
+        os.environ.pop('MXL_TIP_MANAGED', None)
     owner.bind('<Enter>', lambda _event: tip.show(owner, key='same item'))
     owner.bind('<Leave>', lambda _event: tip.leave(owner))
     menu = tk.Menu(owner, tearoff=False)
@@ -412,6 +417,41 @@ def vanilla_popups_survive_crossing_storms():
         menu.tk.call('tk::MenuUnpost', menu._w)
         tip.destroy()
         top.destroy()
+
+
+
+
+@T.test
+def vanilla_hint_is_a_plain_popup_on_wayland_desktops():
+    """Tester (Fedora, KDE Plasma 6 Wayland): the item hint was a managed window there - KWin gave it a title bar,
+    the editor froze. Under a Wayland session it is the override-redirect popup, and a crossing storm keeps one."""
+    if T.VARIANT != '100' or not AVAILABLE:
+        T.skip('requires the vanilla fixture at 100%')
+    import os
+    import tkinter as tk
+    import mxl_vanilla_he as look
+    os.environ['MXL_TIP_MANAGED'] = '0'
+    try:
+        top = tk.Toplevel(T.G.root)
+        top.geometry('480x300+80+80')
+        owner = tk.Canvas(top, width=400, height=230)
+        owner.pack()
+        tip = look.item_hint(top)
+        owner.bind('<Enter>', lambda _event: tip.show(owner, key='same item'))
+        owner.bind('<Leave>', lambda _event: tip.leave(owner))
+        T.pump(3)
+        owner.event_generate('<Motion>', x=60, y=60, warp=True)
+        owner.event_generate('<Enter>')
+        T.settle(.25)
+        T.check(tip.shown and tip.win.overrideredirect(), 'a plain popup, no title bar')
+        for _ in range(25):
+            owner.event_generate('<Leave>')
+            owner.event_generate('<Enter>')
+        T.settle(.25)
+        T.check(tip.shown and tip.maps <= 2, f'a crossing storm does not re-make it: {tip.maps} maps')
+        top.destroy()
+    finally:
+        os.environ.pop('MXL_TIP_MANAGED', None)
 
 
 T.main(globals())
