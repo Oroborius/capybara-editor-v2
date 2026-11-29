@@ -2008,8 +2008,14 @@ def plan(preset='mock_high', name='Mock', **over):
     # ---- mana
     mana = solve_mana(o['mana'], o['exact'], nl, extra_pct=o['bo_pct'])
     if mana is None:
-        raise PlanError(f"mana {o['mana']} cannot be hit {'exactly ' if o['exact'] else ''}on {nl} lists",
-                        key='mana')
+        why = []
+        if not o['exact'] and o.get('best_mana') and o['mana'] == o['best_mana']:
+            why.append('the overheal-safe mana for your absorb values: lower the absorb')
+        if int(o.get('ith_inv') or 0):
+            why.append(f"{o['ith_inv']} Ith charms carry no lists: use fewer")
+        raise PlanError(f"mana {o['mana']} cannot be hit {'exactly ' if o['exact'] else ''}on {nl} lists"
+                        + (f" ({'; '.join(why)})" if why else ''),
+                        key='ith_inv' if int(o.get('ith_inv') or 0) else 'mana')
     # the bulk lines (mana, life, str/lvl, damage: totals fixed by the targets) go on the charms first, then the
     # jewels, then the gear, like the clones (user: "build the bulk from mana% balanced with +223 mana lines" and
     # "you're not adding bulk stats to jewels/charms"); a weapon switch keeps the mana on the shield and its jewels
