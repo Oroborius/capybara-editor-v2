@@ -219,8 +219,35 @@ class TabPage(tk.Frame):
             text = T('tab.empty', '{name}: empty - use the matching button in the toolbar above.',
                      name=tab_label(self._key))
         ttk.Label(self, text='  ' + text + '  ', padding=24).pack(expand=True)
+        if self._key == 'Character':
+            self._character_buttons()
         if self._key == 'Library':                # built on first view (cheap: reads the library index)
             self.bind_all_once()
+
+    def _character_buttons(self):
+        """1.14d (Hero Editor layout, no toolbar): Open a character / New character - a save that cannot be read
+        left the window blank with no way to pick another (tester on Fedora)."""
+        try:
+            import mxl_profile
+            if mxl_profile.is_median():
+                return
+        except Exception:
+            return
+        app = _state.get('app')
+        if app is None:
+            return
+        bar = ttk.Frame(self)
+        bar.pack(pady=(0, 24))
+        ttk.Button(bar, text='Open a character...', command=lambda: open_character_dialog(app, self)).pack(
+            side='left', padx=4)
+
+        def new_char():
+            try:
+                import mxl_newchar
+                mxl_newchar.open_dialog(app)
+            except Exception as e:
+                print('new character:', e)
+        ttk.Button(bar, text='New character...', command=new_char).pack(side='left', padx=4)
 
     def bind_all_once(self):
         def on_map(_e=None):
@@ -453,3 +480,37 @@ def built_owner(name):
     if page is None or not page.built:
         return None
     return page._owner
+
+
+def open_character_dialog(app, parent):
+    """A list of the save folder's characters; the one picked is opened on the Character tab."""
+    try:
+        names = list(app.characters())
+    except Exception:
+        names = []
+    d = tk.Toplevel(parent)
+    d.title('Open a character')
+    d.transient(parent.winfo_toplevel())
+    lb = tk.Listbox(d, width=40, height=min(16, max(4, len(names))), exportselection=False)
+    lb.pack(fill='both', expand=True, padx=8, pady=8)
+    for n in names:
+        lb.insert('end', n)
+
+    def go(_e=None):
+        sel = lb.curselection()
+        if not sel:
+            return
+        name = lb.get(sel[0])
+        d.destroy()
+        try:
+            app.char_combo.set(name)
+            app.select_character(name, app.view.get())
+            from mxl_char_gui import CharacterWindow
+            CharacterWindow(app)
+        except Exception as e:
+            from tkinter import messagebox
+            messagebox.showerror('Open a character', f'{name}: {e}', parent=parent)
+    ttk.Button(d, text='Open', command=go).pack(side='right', padx=8, pady=(0, 8))
+    lb.bind('<Double-Button-1>', go)
+    d.bind('<Return>', go)
+    lb.focus_set()

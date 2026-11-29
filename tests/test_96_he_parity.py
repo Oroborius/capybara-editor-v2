@@ -1673,4 +1673,54 @@ def an_unexpected_error_offers_to_send_a_support_zip():
         settings.put('support_send_url', '')
         S._ERROR_OFFERED.clear()
 
+
+@T.test
+def unreadable_save_leaves_a_way_to_open_another():
+    """Tester (Fedora): test.d2s "unexpected character file layout" left a blank window: no toolbar in the Hero
+    Editor layout, no way to pick another character. The empty Character page offers Open a character...."""
+    if not AVAILABLE:
+        T.skip('vanilla game data or sample character is unavailable')
+    import os
+    import tkinter as tk
+    from tkinter import ttk
+    import mxl_tabs
+    win = T.chartab()
+    app = win.app
+    good = os.path.splitext(os.path.basename(win.ch.path))[0]
+    bad = os.path.join(os.path.dirname(win.ch.path), 'ZzBroken.d2s')
+    with open(win.ch.path, 'rb') as f:
+        raw = bytearray(f.read())
+    raw[4:8] = (999).to_bytes(4, 'little')                # an unknown save version
+    with open(bad, 'wb') as f:
+        f.write(raw)
+    from tkinter import messagebox
+    o = messagebox.showerror
+    messagebox.showerror = lambda *a, **k: None
+    try:
+        page = tk.Frame(win.top)                      # the empty Character page (shown when the last save fails)
+        mxl_tabs.TabPage._character_buttons(page)
+
+        def walk(w):
+            for c in w.winfo_children():
+                yield c
+                yield from walk(c)
+        buttons = {str(b.cget('text')): b for b in walk(page) if isinstance(b, ttk.Button)}
+        T.check({'Open a character...', 'New character...'} <= set(buttons), f'buttons: {sorted(buttons)}')
+        before = set(walk(tk._default_root))
+        buttons['Open a character...'].invoke()
+        T.pump(3)
+        dlg = next(w for w in walk(tk._default_root) if w not in before and isinstance(w, tk.Toplevel))
+        lb = next(w for w in walk(dlg) if isinstance(w, tk.Listbox))
+        items = list(lb.get(0, 'end'))
+        T.check(good in items, f'the characters are listed: {items[:6]}')
+        lb.selection_set(items.index(good))
+        next(b for b in walk(dlg) if isinstance(b, ttk.Button)).invoke()
+        T.pump(10)
+        cw = mxl_tabs.built_owner('Character')
+        T.check(cw is not None and getattr(cw, 'ch', None) is not None, 'another character opened')
+        page.destroy()
+    finally:
+        messagebox.showerror = o
+        os.remove(bad)
+
 T.main(globals())

@@ -1037,7 +1037,7 @@ def install_main(App):
                 pass
         self.van_dims = (cols, rows)
         retitle(self)
-        self.root.title(mxl_gui.tr('app.title_file', file=os.path.basename(cf)))
+        self.root.title(f'Capybara Editor V2 by Oroborius of eroticsMafia — {os.path.basename(cf)}')   # not "Median XL"
         self.draw_grid()
         self.set_detail(self.selected)
         self.show_status()
