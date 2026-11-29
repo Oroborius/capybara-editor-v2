@@ -88,7 +88,8 @@ def vanilla_workspace_pages_and_tools():
 
     more = menu.nametowidget(menu.entrycget(tr('bar.more', 'More'), 'menu'))
     T.eq([more.entrycget(i, 'label') for i in range(more.index('end') + 1)],
-         [label() for label, _command in mxl_toolbar.EXTRA], 'all registered More commands')
+         [label() for label, _command in mxl_toolbar.EXTRA] + ['Offer to send support zips'],
+         'all registered More commands and the support setting')
     T.eq([button.cget('text') for button in cw.tab_buttons if button.winfo_ismapped()],
          [text for _key, text in V.TABS], 'visible bottom tabs')
     tab = cw.tab_buttons[0].master
@@ -162,7 +163,12 @@ def vanilla_workspace_pages_and_tools():
                 shot('context')
                 menu.unpost()
 
-    for name in ('Stash', 'Creator', 'Library', 'Bit editor'):
+    cw.he_menu.invoke(mxl_tabs.tab_label('Stash'))
+    T.pump(5)
+    T.eq(cw.inv_view.get(), 'stash', 'Menu opens the Inventory stash view')
+    T.check(cw.extra['containers'].canvases['stash'].winfo_ismapped(), 'Inventory stash grid is visible')
+    T.eq(nb.select(), str(cw.top), 'Stash opens without leaving the Character tab')
+    for name in ('Creator', 'Library', 'Bit editor'):
         cw.he_menu.invoke(mxl_tabs.tab_label(name))
         T.pump(5)
         T.eq(cw.he_embed.current, cw.he_embed.pages[name], f'{name} reachable from Menu, inside the Hero Editor')
