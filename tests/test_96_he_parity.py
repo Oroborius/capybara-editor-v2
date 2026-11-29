@@ -1723,4 +1723,28 @@ def unreadable_save_leaves_a_way_to_open_another():
         messagebox.showerror = o
         os.remove(bad)
 
+
+@T.test
+def a_header_only_save_says_what_is_wrong():
+    """Tester (Fedora): test.d2s, 335 bytes - only the save header, no sections. It said "unexpected character file
+    layout"; now it says the file is incomplete and what to do."""
+    if not AVAILABLE:
+        T.skip('vanilla game data or sample character is unavailable')
+    import os
+    import tempfile
+    from mxl_char import Character
+    from mxl_format import FormatError
+    win = T.chartab()
+    with open(win.ch.path, 'rb') as f:
+        raw = bytearray(f.read()[:335])
+    raw[8:12] = (335).to_bytes(4, 'little')
+    path = os.path.join(tempfile.mkdtemp(), 'stub.d2s')
+    with open(path, 'wb') as f:
+        f.write(raw)
+    try:
+        Character(path, win.data)
+        T.check(False, 'a header-only file is refused')
+    except FormatError as e:
+        T.check('only the start of a character' in str(e), str(e))
+
 T.main(globals())

@@ -616,6 +616,12 @@ class Character:
         if self.version != 96 and not self.old and (self.version != 95 or _median()):
             raise FormatError(T('ch.err.old_version', 'unsupported old save version ({v}); only 1.10+ saves (96)',
                                 v=self.version))
+        if self.version == 96 and b'Woo!' not in b[:1024] and len(b) < 400:
+            # only the 335-byte header: no quests, waypoints, stats, skills or items (tester: test.d2s, 335 bytes)
+            raise FormatError(T('ch.err.stub', 'this file holds only the start of a character ({n} bytes: no quests, '
+                                'stats, skills or items) - it was not saved completely, or another tool made it. '
+                                'Start the character once in the game and save it, or make a new one with New '
+                                'character...', n=len(b)))
         if isinstance(self.data, BetaItemData):
             if self.version != 95:
                 self.data = self.data.source
