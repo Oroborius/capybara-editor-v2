@@ -208,4 +208,33 @@ def mock_generate_keeps_the_typed_values():
             os.remove(path)
         MG.set_mode(False)
 
+
+@T.test
+def mock_nv_states_show_by_name_on_the_charm():
+    """Tester (master86): NV state Dopplezon + Just Hit ticked, "not on any charm". They were: the description
+    said "State: 1 (parameter 63)". It names them now (NV state: 63 - DoppleZon ...)."""
+    if not AVAILABLE:
+        T.skip('no 1.14d game data or sample character')
+    import os
+    import mxl_mock as M
+    import mxl_tabs
+    import mxl_vanilla_he as V
+    win = T.chartab()
+    raw, _P = M.generate('mock_high', 'ZzNvNames', allow_invalid_name=True, dopplezon=True, just_hit=True)
+    path = os.path.join(os.path.dirname(win.ch.path), 'ZzNvNames.d2s')
+    with open(path, 'wb') as f:
+        f.write(raw)
+    try:
+        win.app.select_character('ZzNvNames', win.app.view.get())
+        T.pump(10)
+        cw = mxl_tabs.built_owner('Character')
+        e = next(x for x in cw.ch.items if any(s['id'] == 98 for s in (x.it.get('stats') or [])))
+        T.eq(sorted(s['param'] for s in e.it['stats'] if s['id'] == 98), [63, 86], 'both states on one charm')
+        cw.panel.show(V.description_item(V.decoded_item(cw, e)))
+        T.pump(3)
+        text = cw.preview.get('1.0', 'end')
+        T.check('NV state: 63 - DoppleZon' in text and 'NV state: 86 - Just Hit' in text, f'named: {text[-400:]}')
+    finally:
+        os.remove(path)
+
 T.main(globals())

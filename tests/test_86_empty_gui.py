@@ -1,4 +1,5 @@
-"""Walk the real editor after first-launch Skip with no game tables or saves."""
+"""Walk the real editor after a first launch with Median XL and no game folder, no game tables or saves (Skip now
+keeps the game picked: test 86_first_launch)."""
 from pathlib import Path
 import tkinter as tk
 from tkinter import ttk
@@ -8,7 +9,7 @@ import capytest as T
 MODE = 'gui'
 NEEDS = ()
 EMPTY_GUI = True
-ENV = {'MXL_FIRSTRUN_CHOICE': 'skip', 'MXL_FIRSTRUN_FOLDER': '', 'MXL_THEME': 'd2'}
+ENV = {'MXL_FIRSTRUN_CHOICE': 'median', 'MXL_FIRSTRUN_FOLDER': '', 'MXL_THEME': 'd2'}
 
 
 def walk_pages(widget):

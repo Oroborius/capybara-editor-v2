@@ -785,15 +785,18 @@ def first_launch():
                 settings.put('profile_game_dir', d)
             elif valid():
                 settings.put('game_dir', d)
+        if how in ('ok', 'skip'):
+            # Skip too keeps the game picked (tester: "1.14d vanilla" + Skip opened the Median XL editor, whose
+            # folder check then refused a Diablo II folder); the folder is set later with Game folder...
             settings.put('game_profile', kind.get())
-        settings.put('profile_chosen', True)
+        settings.put('profile_chosen', True)        # closing the window: no game chosen (Median XL, as before)
         result.append(how)
         w.destroy()
     ok_btn.configure(command=lambda: finish('ok'))
     ok_btn.grid(row=6, column=1, sticky='e', pady=(8, 0))
     ttk.Button(f, text=T('first.skip', 'Skip'), command=lambda: finish('skip')).grid(row=6, column=2, pady=(8, 0))
     f.columnconfigure(0, weight=1)
-    w.protocol('WM_DELETE_WINDOW', lambda: finish('skip'))
+    w.protocol('WM_DELETE_WINDOW', lambda: finish('close'))
     pick()
     _log('first launch dialog shown')
     if auto:
@@ -1146,6 +1149,14 @@ def stat_row_name(data, sid):
 def fallback_stat_line(data, stat):
     sid = stat['id']
     param = stat.get('param')
+    if sid == 98 and param is not None:                # an NV state: named (tester: "State: 1 (parameter 63)" was
+        try:                                           # not recognisable as DoppleZon)
+            import mxl_statnames
+            text = mxl_statnames.vanilla_stat_value(data, sid, param, stat['value'])
+            if text and text.startswith('NV state'):
+                return text
+        except Exception:
+            pass
     suffix = f' (parameter {param})' if param is not None else ''
     return f"{stat_row_name(data, sid)}: {stat['value']}{suffix}"
 

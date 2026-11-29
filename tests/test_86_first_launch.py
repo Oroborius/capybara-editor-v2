@@ -63,8 +63,11 @@ def median_without_install_opens_with_hint():
 
 @T.test
 def skip_opens_without_game():
+    """Skip opens without a game folder but keeps the game picked (Vanilla 1.14d is the pre-selected one): a tester
+    picked 1.14d, skipped the folder, and got the Median XL editor whose folder check refused a Diablo II folder."""
     log, st = _run('skip', '')
-    T.check('game_profile' not in st, 'skip must not choose a profile')
+    T.eq(st.get('game_profile'), 'folder', 'Skip keeps the game picked (1.14d)')
+    T.check('profile_game_dir' not in st or not st.get('profile_game_dir'), 'no folder chosen')
 
 
 T.main(globals())
