@@ -4,6 +4,7 @@ extra padding. Back to 1x when the window shrinks to its natural size or Mock Mo
 
 Text size (Menu > Text size, setting 'text_size', every profile): the same scaling at a fixed factor on every page
 (doc #9: bigger text for those who need it). While it is above 100 % the window drag does not zoom."""
+import os
 import tkinter as tk
 from tkinter import font as tkfont, ttk
 
@@ -102,8 +103,9 @@ class Zoom:
 
     def target(self):
         user = text_size()
-        if user != 1.0:                                  # Text size: a fixed factor, no drag zoom
-            return user
+        if user != 1.0 or not os.environ.get('MXL_DRAG_ZOOM'):
+            return user                     # only Menu > Text size scales: resizing the window keeps the text size
+                                            # (the user: a resize made it unreadable); MXL_DRAG_ZOOM=1: the old zoom
         if not self.enabled():
             return 1.0
         if self.base is None:

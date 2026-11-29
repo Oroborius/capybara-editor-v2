@@ -3054,6 +3054,8 @@ def edited(fields, pre):
         over[k] = n
     if 'enemy_aura' in over:
         over.pop('mana', None)
+    if over.get('mana_b') and not over.get('switch') and 'switch' not in fields:
+        over['switch'] = SWITCHES[1]            # a switch mana typed: the switch is wanted (tester: no switch made)
     if over.get('switch') and not over.get('mana_b') and not pre.get('mana_b'):
         raise PlanError('side B mana needed for a weapon switch', key='mana_b')
     return over

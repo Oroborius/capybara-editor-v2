@@ -46,8 +46,11 @@ def size_of(w):
 
 @T.test
 def mock_zoom_scales_with_the_window():
+    """The resize zoom is off by default now (the user: resizing made the text unreadable); MXL_DRAG_ZOOM=1 keeps
+    the old behaviour, tested here."""
     if not AVAILABLE:
         T.skip('no 1.14d game data or sample character')
+    os.environ['MXL_DRAG_ZOOM'] = '1'
     import mxl_mock_gui
     from tkinter import font as tkfont
     T.chartab()

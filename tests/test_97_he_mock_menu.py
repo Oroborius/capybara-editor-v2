@@ -262,4 +262,35 @@ def mock_shows_the_solved_meditation_next_to_a_kept_value():
     finally:
         MG.set_mode(False)
 
+
+@T.test
+def switch_mana_alone_makes_the_switch_and_resizing_keeps_the_text():
+    """The user: a character made with a switch (side B) mana had no switch - the "Weapon switch" box stayed on none.
+    A typed side-B mana now turns the switch on. And resizing the window no longer zooms the text (unreadable)."""
+    if not AVAILABLE:
+        T.skip('no 1.14d game data or sample character')
+    import mxl_mock as M
+    pre = M.prefill('mock_high')
+    over, raw, P, errs = M.validate('mock_high', {'mana_b': '1400000'}, pre)
+    T.eq(errs, {}, 'no problem')
+    T.eq(over.get('switch'), 'balance', 'the switch is on')
+    side_b = [u for u in P['units'] if getattr(u, 'side', None) == 'B']
+    T.check(side_b, 'side B items made')
+    T.eq(sorted({getattr(u, 'body', None) for u in side_b if getattr(u, 'parent', None) is None}), [12],
+         'the switch is the shield (left hand, set II), not a weapon')
+    over2, _r, P2, _e = M.validate('mock_high', {'mana_b': '1400000', 'switch': 'none'}, pre)
+    T.check(not over2.get('switch'), 'an explicit "none" stays none')
+    import mxl_mock_zoom as Z
+    import mxl_mock_gui as MG
+    T.chartab()
+    MG.set_mode(True)
+    T.pump(5)
+    try:
+        z = Z._ZOOM[0]
+        T.check(z is not None, 'a zoom')
+        z.base = (100, 100)                         # a window far bigger than its natural size
+        T.eq(z.target(), 1.0, 'resizing does not zoom; only Text size does')
+    finally:
+        MG.set_mode(False)
+
 T.main(globals())
