@@ -2383,10 +2383,15 @@ def _fill_absorb(P):
         if not a:
             continue
         lv = [s for s in P['lists'] if s.ok(sid_l)][:a['lvl']]
-        if a['lvl'] >= len(P['lists']):
-            lv += [s for s in copies if s.ok(sid_l)]
+        vals = a.get('vals') or []
+        value = {}
         for k, s in enumerate(lv):
-            s.add(sid_l, a['vals'][k] if a.get('vals') else ABS_LVL_LINE)
+            value[(s.unit.name, s.idx)] = vals[k] if k < len(vals) else ABS_LVL_LINE
+            s.add(sid_l, value[(s.unit.name, s.idx)])
+        if a['lvl'] >= len(P['lists']):           # the switch copies mirror their original's line (the owner's
+            for s in copies:                       # zip: one value per original list, the copies ran past them)
+                if s.ok(sid_l):
+                    s.add(sid_l, value.get((s.unit.name.rstrip("'"), s.idx), vals[-1] if vals else ABS_LVL_LINE))
         # by time only where the game applies it (ABS_TIME_KINDS): a jewel, else a gear item's own magic list
         free = iter([s for s in side_a if s.ok(sid_t) and (s.unit.kind == 'jewel' or
                                                              s.unit.kind == 'gear' and s.idx == 0)])

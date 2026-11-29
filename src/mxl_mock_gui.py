@@ -683,7 +683,7 @@ class MockPage:
         recomputed on every key stroke). switch: the first problem's group comes to the front (not while typing:
         the re-check after a pause stays on the page you are on)."""
         over, raw, P, errs = M.validate(self.key(), self.form(), self.pre)
-        _mlog(f'mock check ({self.key()}): edited {sorted(self.form().items())[:12]}'
+        _mlog(f'mock check ({self.key()}): edited {sorted(self.form().items())}'
               + (f'; problems {dict(list(errs.items())[:4])}' if errs else ''))
         self._show_errors(errs, switch)
         self.defense_targets = M.defense_targets(P) if P is not None else None

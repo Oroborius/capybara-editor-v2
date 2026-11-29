@@ -309,4 +309,22 @@ def one_box_per_aura_fills_level_and_mastery():
     auto = M.prefill('mock_high', hf_auto=True)
     T.check(auto['hf_level'] != 3100 and auto['hf_mast_pct'] > 0, f'ticked: solved {auto["hf_level"]} / {auto["hf_mast_pct"]}')
 
+
+@T.test
+def absorb_on_every_list_with_a_switch_does_not_crash():
+    """The owner's support zip: IndexError in _fill_absorb - the absorb used every list, so the switch's shield copies
+    were added after them, but there was one value per original list. The copies mirror their original's value."""
+    if not AVAILABLE:
+        T.skip('no 1.14d game data or sample character')
+    import mxl_mock as M
+    P = M.plan('mock_high', 'Mock', switch='balance', mana_b=1400000, abs_cold=0, abs_fire=0, abs_light=0)
+    copies = [s for u in P['units'] for s in u.slots if u.side == 'B']
+    T.check(copies, 'the switch copies exist')
+    name = next(iter(M.ELEMENTS))[0]
+    n = len(P['lists'])
+    P['o']['absorb'] = {name: dict(lvl=n, vals=[7] * n, time=[], total=7 * n)}
+    M._fill_absorb(P)                                     # raised IndexError
+    sid_l = next(e[4] for e in M.ELEMENTS if e[0] == name)
+    T.check(any(sid == sid_l for s in copies for sid, _p, _v in s.lines), 'the copies carry the absorb too')
+
 T.main(globals())
