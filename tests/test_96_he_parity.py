@@ -1868,4 +1868,30 @@ def extras_attribute_dropdown_is_the_attribute_tree():
     T.check(bool(box.get()), f'the box shows the pick: {box.get()!r}')
     ext.destroy()
 
+
+@T.test
+def stash_grid_stays_on_its_art_at_a_bigger_text_size():
+    """Tester (150 %): the stash grid slid down-right off its panel art - the zoom moved the placed grid but kept the
+    art. The art panel is left out of the zoom."""
+    if not AVAILABLE:
+        T.skip('vanilla game data or sample character is unavailable')
+    import mxl_mock_zoom as Z
+    import mxl_vanilla_he as V
+    win = T.chartab()
+    try:
+        Z.set_text_size(1.5)
+        V.set_tab(win, 'inventory')
+        win._show_inventory('stash')
+        T.pump(10)
+        page = win.extra['containers']
+        art = page.arts.get('stash')
+        if not art:
+            T.skip('no stash art here')
+        cv = page.canvases['stash']
+        info = cv.place_info()
+        T.eq((int(info['x']), int(info['y'])), art['origin'], 'the grid at its place on the art')
+    finally:
+        Z.set_text_size(1.0)
+        win._show_inventory('person')
+
 T.main(globals())

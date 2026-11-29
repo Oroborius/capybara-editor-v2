@@ -291,7 +291,8 @@ class ContainersPage:
                 path, (gx, gy), (pw, ph), native = art
                 k = c / native
                 bg = tk.Canvas(fr, width=round(pw * k), height=round(ph * k), bg='#101010', highlightthickness=0, bd=0)
-                bg.pack(anchor='nw')
+                bg._capy_no_zoom = True        # the grid sits on the art at fixed pixels: the text-size zoom moved it
+                bg.pack(anchor='nw')           # off the art (150 %: the stash grid slid down-right)
                 bg.create_image(0, 0, anchor='nw', image=D2.photo(path, (round(pw * k), round(ph * k))))
                 cv = tk.Canvas(bg, width=cols * c, height=rows * c, bg='#101010', highlightthickness=0, bd=0)
                 cv.place(x=round(gx * k), y=round(gy * k))
