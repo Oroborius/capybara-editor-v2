@@ -106,6 +106,32 @@ def install():
     wrap_saves()
     import atexit
     atexit.register(lambda: log.info('---- end'))
+    _start_profile()
+
+
+def _start_profile():
+    """CAPY_PROFILE=1: the whole run is profiled; at exit the 40 costliest functions (cumulative and own time) go
+    into the log - a slow start / a slow page on someone's machine shows where the time goes."""
+    if not os.environ.get('CAPY_PROFILE'):
+        return
+    try:
+        import atexit
+        import cProfile
+        import io
+        import pstats
+        prof = cProfile.Profile()
+        prof.enable()
+        log.info('profiling this run (CAPY_PROFILE): the costliest functions are written here at exit')
+
+        def dump():
+            prof.disable()
+            for key in ('cumulative', 'tottime'):
+                out = io.StringIO()
+                pstats.Stats(prof, stream=out).sort_stats(key).print_stats(40)
+                log.info('profile by %s:\n%s', key, out.getvalue())
+        atexit.register(dump)
+    except Exception as e:
+        log.warning('profiling failed: %r', e)
 
 
 # ------------------------------------------------------------------------------------------------ errors
