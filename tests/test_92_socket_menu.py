@@ -611,13 +611,14 @@ def vanilla_page_item_menu_edit_delete_paste_keep_places_and_undo():
         T.check(G.menu is not None, f'no menu on {key} {gx},{gy}')
         return G.menu
     labs = T.menu_labels(menu('stash', st[2], st[3]))
-    for want in ('Edit item', 'Item stats', 'Duplicate', 'Copy', 'Cut', 'Socket', 'To inventory',
-                 'To Horadric Cube', 'Delete', 'Export item', 'Open in Bit editor', 'Add to library'):
+    for want in ('Edit Item… (Item Editor)', 'Item stats', 'Duplicate', 'Copy Item (copy into Picked Up)',
+                 'Cut Item (move to Picked Up)', 'Socket', 'To inventory', 'To Horadric Cube',
+                 'Delete Item (remove)', 'Export Item to File', 'Open in Bit editor', 'Add to library'):
         T.check(any(str(l).startswith(want) for l in labs), f'stash menu has {want!r}: {labs}')
     T.check(not any(str(l).startswith('To stash') for l in labs), f'no To stash on a stash item: {labs}')
     # Edit: the editor's write puts the new bytes at the stash / cube place
     for key, where in (('stash', st), ('cube', cb)):
-        T.invoke(menu(key, where[2], where[3]), 'Edit item')
+        T.invoke(menu(key, where[2], where[3]), 'Edit Item… (Item Editor)')
         T.pump(6)
         w = mxl_tabs.built_owner('Creator')
         T.check(w is not None and w.edit_item is not None and w.target is not None, 'the Item Editor did not open')
@@ -628,15 +629,15 @@ def vanilla_page_item_menu_edit_delete_paste_keep_places_and_undo():
                 f'edit of the {key} item: replaced at its place')
         undo_to([(path, raw0)], f'edit on the {key} item')
     # Delete (the cube item) and undo
-    T.invoke(menu('cube', cb[2], cb[3]), 'Delete')
+    T.invoke(menu('cube', cb[2], cb[3]), 'Delete Item (remove)')
     T.pump(4)
     T.check(_pat(cw, cb)[0] is None and _pat(cw, st)[0] is not None, 'cube item deleted, stash item kept')
     undo_to([(path, raw0)], 'delete on the cube item')
     # Copy the stash item, paste into an empty cube cell: placed at that cell
-    T.invoke(menu('stash', st[2], st[3]), 'Copy')
+    T.invoke(menu('stash', st[2], st[3]), 'Copy Item (copy into Picked Up)')
     T.check(getattr(G.app, '_capy_clip', None) is not None, 'copied')
     empty = _vfree(cw.ch, 5, parent)
-    T.invoke(menu('stash', empty[2], empty[3]), 'Paste here')
+    T.invoke(menu('stash', empty[2], empty[3]), 'Paste Item (copy of Picked Up)')
     T.pump(4)
     T.check(_pat(cw, empty)[0] is not None and _pat(cw, st)[0] is not None, 'pasted into the clicked stash cell')
     undo_to([(path, raw0)], 'paste into the stash')
@@ -650,7 +651,7 @@ def vanilla_page_item_menu_edit_delete_paste_keep_places_and_undo():
     undo_to([(path, raw0)], 'import into the stash')
     # Copy the edited-looking other item over the cube item: replaced at the cube place
     G.app._capy_clip = (other, 'other')
-    T.invoke(menu('cube', cb[2], cb[3]), 'Paste (replaces')
+    T.invoke(menu('cube', cb[2], cb[3]), 'Paste Item (copy of Picked Up)')
     T.pump(4)
     e, (rec, kids) = _pat(cw, cb)
     T.check(e is not None and not kids, 'paste over the cube item: replaced at its place')
