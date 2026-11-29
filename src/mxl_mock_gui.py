@@ -695,6 +695,15 @@ class MockPage:
                 self._fill(M.prefill(self.key(), **over), [k for k in self.ov if k not in self.touched])
             except M.PlanError:
                 pass
+        for k in ('med', 'oak', 'regen'):                  # a value of yours that the solver would set otherwise
+            if k in self.touched and k in self.ov and k in self.err:   # (tester: Mana 1572863 needs Meditation
+                try:                                       # 576; the box kept a 590 he had taken over)
+                    solved = M.prefill(self.key(), **{x: y for x, y in (over or {}).items() if x != k}).get(k)
+                except Exception:
+                    solved = None
+                if solved is not None and str(solved) != str(self.ov[k].get()) and not self.err[k].cget('text'):
+                    self.err[k].configure(text=T('mock.solved', 'for these values: {v} (Reset: use it)', v=solved),
+                                          foreground='')
         for k, n in M.sources_of(P).items():               # the source count next to each aura field
             if not self.err[k].cget('text'):
                 self.err[k].configure(text=T('mock.src', '{n} source(s)', n=n), foreground='')

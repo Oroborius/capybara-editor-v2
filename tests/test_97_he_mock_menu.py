@@ -237,4 +237,29 @@ def mock_nv_states_show_by_name_on_the_charm():
     finally:
         os.remove(path)
 
+
+@T.test
+def mock_shows_the_solved_meditation_next_to_a_kept_value():
+    """Tester (master86): Mana 1572863 needs Meditation 576; the box kept 590 (his value since a Calc / an edit:
+    the solver leaves it). The page now shows what the solver would put there."""
+    if not AVAILABLE:
+        T.skip('no 1.14d game data or sample character')
+    import mxl_mock_gui as MG
+    T.chartab()
+    MG.set_mode(True)
+    T.pump(10)
+    try:
+        page = MG._state['page']
+        page.reset_fields()
+        T.pump(3)
+        page.ov['med'].set('590')                    # his value
+        page.ov['mana'].set('1572863')
+        page.check()
+        T.pump(3)
+        T.eq(page.ov['med'].get(), '590', 'his value stays')
+        T.check('576' in page.err['med'].cget('text'), f'the solved one is shown: {page.err["med"].cget("text")!r}')
+        page.reset_fields()
+    finally:
+        MG.set_mode(False)
+
 T.main(globals())
