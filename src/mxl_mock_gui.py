@@ -731,12 +731,17 @@ class MockPage:
         self.status.configure(text=T('mock.written', 'Written: {file}', file=os.path.basename(path)) + '  '
                               + M.plan_line(P, raw), foreground=COLORS[M.GOOD])
         self.summary.show(M.model_from_plan(P, raw), M.PRESET_ROLE[key])
+        snap = self.snapshot()                     # the inputs as they are, before the window is rebuilt
         try:
             self.app.select_character(os.path.splitext(os.path.basename(path))[0], self.app.view.get())
         except Exception as e:
             print('mock: new character not selected:', e)
         live = _state.get('page')
         if live is not None and live is not self:  # the new character's Hero Editor window rebuilt the page
+            now = live.snapshot() or {}
+            if snap and (now.get('ov'), now.get('touched')) != (snap['ov'], snap['touched']):   # (tester: the typed Mana came back as the preset's 1540681
+                _mlog('mock page rebuilt: inputs restored')   # when the new page was built first)
+                live.restore(snap)
             live.last, live.defense_targets = path, self.defense_targets
             try:
                 live.summary.show(M.model_from_plan(P, raw), M.PRESET_ROLE[key])

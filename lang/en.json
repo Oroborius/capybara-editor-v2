@@ -10,7 +10,7 @@
   "label.game": "Median XL {version}",
   "dlg.game_dir.title": "Median XL installation folder",
   "dlg.game_dir.first": "Select the Median XL installation folder (the folder that contains Game.exe and the medianxl-*.mpq files).\n\nThe editor extracts the game tables from it, and rebuilds them at each new version of the mod.",
-  "err.not_game_dir": "{path}\n\nis not a Median XL installation folder (medianxl-YmludGJsdHh0.mpq not found).",
+  "err.not_game_dir": "{path}\n\nis not a Median XL installation folder (medianxl-YmludGJsdHh0.mpq not found).\n\nPick the folder that contains Game.exe, not your Saved Games folder (the editor finds your saves by itself).\nPlaying Diablo II 1.14d? Use More » Game profile... and choose \"Other game folder\".",
   "dlg.rebuild.title": "Game tables",
   "ask.rebuild.missing": "The game tables must be extracted from the Median XL installation before first use:\n{path} (version {version}).\n\nExtract them now? (about 15 seconds)",
   "ask.rebuild.unknown": "The game tables were extracted by an older version of the editor.\n\nRebuild them from {path} (version {version})? (about 15 seconds)",

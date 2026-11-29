@@ -166,7 +166,46 @@ def mock_generator_wheel_and_live_check_stay_on_the_group():
         page.check()
         T.pump(3)
         T.check(group() != 'Defenses' or not page.err['hf_level'].cget('text'), 'an explicit Check shows the problem')
+        page.reset_fields()                              # leave no bad input for the next page
     finally:
+        MG.set_mode(False)
+
+
+@T.test
+def mock_generate_keeps_the_typed_values():
+    """Tester (master86): Mana 1572863 typed, Generate - the box showed the preset's 1540681 again. The new
+    character's window rebuilds the Mock page; the page keeps the typed values (restored after Generate)."""
+    if not AVAILABLE:
+        T.skip('no 1.14d game data or sample character')
+    import os
+    import mxl_char
+    import mxl_mock_gui as MG
+    T.chartab()
+    MG.set_mode(True)
+    T.pump(10)
+    path = None
+    try:
+        page = MG._state['page']
+        page.reset_fields()                              # (an earlier test's inputs carry over)
+        T.pump(3)
+        page.ov['mana'].set('1572863')
+        page.name.set('ZzManaKeep')
+        T.pump(3)
+        o = mxl_char.confirm_save_name
+        mxl_char.confirm_save_name = lambda *a, **k: True
+        try:
+            path = page.generate()
+        finally:
+            mxl_char.confirm_save_name = o
+        T.pump(10)
+        T.check(path is not None, 'generated')
+        live = MG._state['page']
+        T.eq(live.ov['mana'].get(), '1572863', 'the typed Mana stays after Generate')
+        T.check('mana' in live.touched, 'and still counts as typed')
+    finally:
+        if path and os.path.exists(path):
+            os.chmod(path, 0o644)
+            os.remove(path)
         MG.set_mode(False)
 
 T.main(globals())

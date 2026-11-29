@@ -10,7 +10,7 @@
   "label.game": "Median XL {version}",
   "dlg.game_dir.title": "Thư mục cài đặt Median XL",
   "dlg.game_dir.first": "Chọn thư mục cài đặt Median XL (thư mục chứa Game.exe và các tệp medianxl-*.mpq).\n\nTrình chỉnh sửa sẽ trích xuất dữ liệu game từ đó và tạo lại dữ liệu mỗi khi mod có phiên bản mới.",
-  "err.not_game_dir": "{path}\n\nkhông phải là thư mục cài đặt Median XL (không tìm thấy medianxl-YmludGJsdHh0.mpq).",
+  "err.not_game_dir": "{path}\n\nkhông phải là thư mục cài đặt Median XL (không tìm thấy medianxl-YmludGJsdHh0.mpq).\n\nHãy chọn thư mục chứa Game.exe, không phải thư mục Saved Games (trình chỉnh sửa tự tìm tệp lưu).\nBạn chơi Diablo II 1.14d? Dùng More » Game profile... và chọn \"Other game folder\".",
   "dlg.rebuild.title": "Dữ liệu game",
   "ask.rebuild.missing": "Cần trích xuất dữ liệu game từ bản cài đặt Median XL trước khi dùng lần đầu:\n{path} (phiên bản {version}).\n\nTrích xuất ngay bây giờ? (khoảng 15 giây)",
   "ask.rebuild.unknown": "Dữ liệu game được trích xuất bởi một phiên bản cũ của trình chỉnh sửa.\n\nTạo lại từ {path} (phiên bản {version})? (khoảng 15 giây)",
