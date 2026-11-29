@@ -3439,7 +3439,10 @@ class Creator:
         """The uniqueitems 'enabled' column as the server's validator reads it (its 'disabled unique row' rule)."""
         try:
             import mxl_legit
-            return mxl_legit._validator().uniques[row].get('enabled') == '1'
+            v = mxl_legit.ready()                 # never waits for the tables (a modded folder: a minute)
+            if v is None:
+                return self.unique_enabled(row)
+            return v.uniques[row].get('enabled') == '1'
         except Exception:
             return self.unique_enabled(row)
 

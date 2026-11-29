@@ -69,16 +69,74 @@ def _validator():
     here = os.path.dirname(os.path.abspath(__file__))     # Windows build: d2bt is a folder in _internal
     if here not in sys.path:
         sys.path.append(here)
+    import time
     key = game_dir()
     hit = _VALIDATORS.get(key)
     if hit is not None:                 # one per game folder: finding the tables walks the folder (~1 ms a call,
         return hit                      # hundreds of calls per list / menu: the creator and right-click hung)
+    with _BUILD_LOCK:                   # one build at a time (the background warm-up and the window share it)
+        hit = _VALIDATORS.get(key)
+        if hit is not None:
+            return hit
+        failed = _FAILED.get(key)
+        if failed and time.monotonic() - failed[0] < 300:     # a failed build is not redone on every call
+            raise Unavailable(failed[1])
+        try:
+            from d2bt.legit import stock_validator
+            started = time.monotonic()
+            v = _VALIDATORS[key] = stock_validator(key)
+            took = time.monotonic() - started
+            if took > 3:
+                log_info(f'legit tables read in {took:.1f} s')
+            return v
+        except Exception as e:
+            msg = f"the stock Diablo II tables could not be read ({e}); Legit mode cannot check anything"
+            _FAILED[key] = (time.monotonic(), msg)
+            log_info('legit tables: ' + msg)
+            raise Unavailable(msg)
+
+
+_FAILED = {}
+_BUILD_LOCK = __import__('threading').Lock()
+_WARMING = set()
+
+
+def ready():
+    """The validator when it is built, else None - and its build is started in the background. For the window's
+    hot paths (an item's red border, a menu's unique list): they never wait for the tables (tester on Fedora with a
+    modded folder: reading them took a minute, the window froze while every item asked)."""
+    key = game_dir()
+    hit = _VALIDATORS.get(key)
+    if hit is not None or key in _WARMING:
+        return hit
+    _WARMING.add(key)
+    import threading
+
+    def build():
+        try:
+            _validator()
+        except Exception:
+            pass
+        finally:
+            _WARMING.discard(key)
+            for cb in list(_ON_READY):
+                try:
+                    cb()
+                except Exception:
+                    pass
+    threading.Thread(target=build, name='legit-tables', daemon=True).start()
+    return None
+
+
+_ON_READY = []                          # called (in the build thread) once a background build ends
+
+
+def log_info(msg):
     try:
-        from d2bt.legit import stock_validator
-        v = _VALIDATORS[key] = stock_validator(key)
-        return v
-    except Exception as e:
-        raise Unavailable(f"the stock Diablo II tables could not be read ({e}); Legit mode cannot check anything")
+        import mxl_log
+        mxl_log.log.info('%s', msg)
+    except Exception:
+        pass
 
 
 def prepare():
@@ -254,6 +312,8 @@ def item_is_illegit(blob):
     if not blob or not enabled():
         return False
     key = bytes(blob)
+    if key not in _BLOB_VERDICT and ready() is None:
+        return False                    # the tables are still being read: no border yet, never a frozen window
     if key not in _BLOB_VERDICT:
         try:
             _BLOB_VERDICT[key] = bool(impossible(check_item(key)))
