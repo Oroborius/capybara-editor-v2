@@ -1812,4 +1812,60 @@ def extras_window_keeps_its_layout_at_a_bigger_text_size():
     finally:
         Z.set_text_size(1.0)
 
+
+@T.test
+def extras_attribute_dropdown_is_the_attribute_tree():
+    """Tester: Browse Attributes belongs in the attribute drop-down, with the same arrow groups. Clicking the box
+    opens the tree under it; an attribute picks it and closes it."""
+    if not AVAILABLE:
+        T.skip('vanilla game data or sample character is unavailable')
+    import tkinter as tk
+    from tkinter import ttk
+    import mxl_vanilla_he_extras as X
+    win = T.chartab()
+    e = next(x for x in win.ch.items if x.it.get('stats'))
+    X.open_extras(win, e, 'Magic')
+    T.pump(10)
+
+    def walk(w):
+        for c in w.winfo_children():
+            yield c
+            yield from walk(c)
+    ext = next(w for w in walk(tk._default_root) if isinstance(w, tk.Toplevel) and w.title() == 'Extras')
+    tree = next(w for w in walk(ext) if isinstance(w, ttk.Treeview) and any(
+        'Magic Attribute' in str(w.item(c, 'text')) for g in w.get_children('') for c in w.get_children(g)))
+    g = next(g for g in tree.get_children('') if tree.item(g, 'text') == 'Magic')
+    tree.selection_set(tree.get_children(g)[0])
+    tree.event_generate('<<TreeviewSelect>>')
+    T.pump(5)
+    boxes = sorted((w for w in walk(ext) if isinstance(w, ttk.Combobox) and str(w.cget('state')) == 'readonly'
+                    and len(w.cget('values')) > 50), key=lambda w: -len(w.cget('values')))
+    T.check(boxes, 'the attribute box')
+    box = boxes[0]
+    T.check(not any(isinstance(w, ttk.Button) and 'Browse Attributes' in str(w.cget('text')) for w in walk(ext)),
+            'no separate Browse button')
+    before = set(walk(tk._default_root))
+    box.event_generate('<Button-1>', x=5, y=5)
+    T.pump(5)
+    pops = [w for w in walk(tk._default_root) if w not in before and isinstance(w, tk.Toplevel)]
+    T.check(pops and pops[0].overrideredirect(), 'the tree drops down under the box')
+    ptree = next(w for w in walk(pops[0]) if isinstance(w, ttk.Treeview))
+    T.check(ptree.get_children(ptree.get_children('')[0]), 'groups with arrows')
+    leaf = None
+    stack = list(ptree.get_children(''))
+    while stack and leaf is None:
+        n = stack.pop(0)
+        kids = ptree.get_children(n)
+        if not kids and ptree.item(n, 'text') in box.cget('values'):
+            leaf = n
+        stack = list(kids) + stack
+    ptree.see(leaf)
+    ptree.update_idletasks()
+    bbox = ptree.bbox(leaf)
+    ptree.event_generate('<ButtonRelease-1>', x=bbox[0] + 40, y=bbox[1] + 3)
+    T.pump(5)
+    T.check(not pops[0].winfo_exists(), 'picking closes the drop-down')
+    T.check(bool(box.get()), f'the box shows the pick: {box.get()!r}')
+    ext.destroy()
+
 T.main(globals())

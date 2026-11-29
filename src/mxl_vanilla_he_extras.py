@@ -612,7 +612,9 @@ def binary_compare(page, win, entries):
         ttk.Button(controls, text=label, command=callback).pack(side='left', padx=2)
 
 
-def browse_attributes(parent, choices, select):
+def browse_attributes(parent, choices, select, anchor=None):
+    """The attribute tree (groups with arrows, as Hero Editor's Magic Attributes). anchor: shown as the drop-down
+    of that combobox (under it, one click picks, Escape / a click elsewhere closes) - not a separate window."""
     import json
     from pathlib import Path
 
@@ -623,6 +625,12 @@ def browse_attributes(parent, choices, select):
     top = tk.Toplevel(parent)
     top.title('Magic Attributes')
     top.transient(parent.winfo_toplevel())
+    if anchor is not None:
+        top.overrideredirect(True)
+        x, y = anchor.winfo_rootx(), anchor.winfo_rooty() + anchor.winfo_height()
+        w = max(anchor.winfo_width(), 320)
+        h = min(380, max(200, anchor.winfo_screenheight() - y - 40))
+        top.geometry(f'{w}x{h}+{x}+{y}')
     tree = ttk.Treeview(top, show='tree', selectmode='browse')
     tree.pack(side='left', fill='both', expand=True)
     scroll = ttk.Scrollbar(top, command=tree.yview)
@@ -655,7 +663,30 @@ def browse_attributes(parent, choices, select):
     tree.bind('<Double-Button-1>', choose)
     tree.bind('<Return>', choose)
     top.bind('<Escape>', lambda _event: top.destroy())
+    if anchor is not None:                      # a drop-down: one click on an attribute picks it
+        def click(event):
+            row = tree.identify_row(event.y)
+            if row in items and tree.identify_element(event.x, event.y) != 'Treeitem.indicator':
+                tree.selection_set(row)
+                choose()
+        tree.bind('<ButtonRelease-1>', click)
+
+        def outside(event):
+            if not str(event.widget).startswith(str(top)):
+                top.destroy()
+        try:
+            top.grab_set()
+            top.bind('<Button-1>', outside, add='+')
+        except tk.TclError:
+            pass
+        current = anchor.get()                  # the current attribute: shown and selected
+        for iid, sid in items.items():
+            if names.get(sid) == current:
+                tree.see(iid)
+                tree.selection_set(iid)
+                break
     tree.focus_set()
+    return top
 
 
 def skill_tab_choices(data):
@@ -1232,8 +1263,11 @@ class ItemEdit:
             attribute.current(next(index for index, (key, _label) in enumerate(choices) if key == sid))
             configure()
 
-        ttk.Button(self.details, text='Browse Attributes…',
-                   command=lambda: browse_attributes(self.details, choices, pick)).pack(anchor='w')
+        def drop(_event=None):                  # the drop-down is the attribute tree (groups with arrows)
+            browse_attributes(self.details, choices, pick, anchor=attribute)
+            return 'break'
+        for seq in ('<Button-1>', '<Down>', '<space>'):
+            attribute.bind(seq, drop)
         value = ttk.Combobox(self.details, width=12)
         param = ttk.Combobox(self.details, width=25)
         params = {}
