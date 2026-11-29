@@ -116,9 +116,10 @@ def _start_profile():
         return
     try:
         import atexit
-        import cProfile
+        import importlib
         import io
-        import pstats
+        cProfile = importlib.import_module('cProfile')    # not in the Windows exe: there it just logs a warning
+        pstats = importlib.import_module('pstats')
         prof = cProfile.Profile()
         prof.enable()
         log.info('profiling this run (CAPY_PROFILE): the costliest functions are written here at exit')
