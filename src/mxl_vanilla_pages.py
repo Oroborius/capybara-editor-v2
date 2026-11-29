@@ -563,8 +563,11 @@ class ContainersPage:
 
     def _fill_menu(self, menu, key, e, ev, clip):
         import mxl_rc_menu as RC
-        win = self.as_win()
         rc = RC.rc
+        if key == 'belt' and e is None and (not self.win.vanilla_he or not clip):
+            menu.add_command(label=rc('belt_readonly', 'The belt is not edited here'), state='disabled')
+            return
+        win = self.as_win()
         if self.win.vanilla_he:
             from mxl_vanilla_he_items import paste_belt, paste_one
 
@@ -1120,9 +1123,15 @@ def install_main_readonly():
     o_target = mxl_inv_gui.MainInventory.stash_target
 
     def _stash_menu(app, ev):
-        if app.path is None:
-            return None
-        return o_menu(app, ev)
+        if getattr(app.data, 'empty', False):
+            from mxl_vanilla_he import popup
+
+            menu = tk.Menu(app.canvas, tearoff=0)
+            menu.add_command(label=mxl_rc_menu.rc('choose_game', 'Choose a game folder first'), state='disabled')
+            popup(menu, ev)
+            return
+        if app.path is not None:
+            return o_menu(app, ev)
 
     def stash_target(self, x_root, y_root, it, dx, dy):
         t = o_target(self, x_root, y_root, it, dx, dy)

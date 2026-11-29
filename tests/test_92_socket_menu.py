@@ -663,4 +663,27 @@ def vanilla_page_item_menu_edit_delete_paste_keep_places_and_undo():
     undo_to([(path, raw0)], 'move to the inventory')
     T.check(not [b for b in G.boxes if b[0] == 'showerror'], f'error boxes: {G.boxes}')
 
+@T.test
+def vanilla_empty_belt_menu_explains_read_only_cell():
+    vanilla()
+    cw, _w, _g, _f = _vanilla_char()
+    page = _vpage(cw)
+    cw._show_inventory('merc')
+    T.pump(4)
+    cv = page.canvases['belt']
+    x, y = next((x, y) for y in range(cv.winfo_height() // page.cell)
+                for x in range(cv.winfo_width() // page.cell)
+                if page.entry_at('belt', x * page.cell, y * page.cell) is None)
+
+    clip, G.app._capy_clip = getattr(G.app, '_capy_clip', None), None
+    try:
+        G.menu = None
+        cv.event_generate('<ButtonRelease-3>', x=x * page.cell + 2, y=y * page.cell + 2)
+        T.pump(4)
+        T.eq([(label, state) for _, label, state, _, _ in T.menu_entries(G.menu)],
+             [('The belt is not edited here', 'disabled')], 'disabled empty-belt hint')
+    finally:
+        G.app._capy_clip = clip
+
+
 T.main(globals())

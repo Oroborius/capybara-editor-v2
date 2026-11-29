@@ -9,7 +9,11 @@ import capytest as T
 MODE = 'gui'
 NEEDS = ()
 EMPTY_GUI = True
-ENV = {'MXL_FIRSTRUN_CHOICE': 'median', 'MXL_FIRSTRUN_FOLDER': '', 'MXL_THEME': 'd2'}
+ENV = {'MXL_FIRSTRUN_FOLDER': '', 'MXL_THEME': 'd2'}
+VARIANTS = {
+    'median': {'MXL_FIRSTRUN_CHOICE': 'median'},
+    'vanilla-skip': {'MXL_FIRSTRUN_CHOICE': 'skip'},
+}
 
 
 def walk_pages(widget):
@@ -40,6 +44,8 @@ def post_menu(menu):
 
 @T.test
 def skip_walks_empty_pages_and_menus():
+    if T.VARIANT != 'median':
+        T.skip('Median XL empty workspace')
     import mxl_tabs
 
     app = T.G.app
@@ -87,6 +93,21 @@ def skip_walks_empty_pages_and_menus():
         post_menu(T.G.menu)
         T.invoke(T.G.menu, 'Import item')
         T.invoke(T.G.menu, 'Item Creator')
+
+
+@T.test
+def vanilla_skip_stash_menu_explains_missing_game():
+    if T.VARIANT != 'vanilla-skip':
+        T.skip('vanilla empty workspace')
+    import mxl_profile
+
+    app = T.G.app
+    T.check(not mxl_profile.is_median() and app.data.empty, 'Skip opens vanilla without game tables')
+    T.G.menu = None
+    app.canvas.event_generate('<ButtonRelease-3>', x=5, y=5)
+    T.pump()
+    T.eq([(label, state) for _, label, state, _, _ in T.menu_entries(T.G.menu)],
+         [('Choose a game folder first', 'disabled')], 'disabled empty-stash hint')
 
 
 T.main(globals())
