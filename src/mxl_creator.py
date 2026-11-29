@@ -911,12 +911,18 @@ class Creator:
         has no mod and is not enabled (the same kind of leftover; all 90 relic rows are not enabled either). A row
         without mods that IS enabled stays: those are the game's own items whose text is the base's description
         (Golden Cycle, Ring of Pride, Book of Cain reagent, Dulra Aegis, Corrupted Wormhole)."""
+        from mxl_profile import active
+        from mxl_legit import enabled
+
+        profile = (active() or {}) if self._vanilla() else {}
+        stock_rules = profile.get('save_version') == 96 and (not profile.get('mod') or enabled())
+        is_enabled = self._server_unique_enabled if stock_rules else self.unique_enabled
         out = []
         for i, u in enumerate(self.data.uniques):
             if u['code'].strip() and u['code'] in self.data.bases and u['name'] in self.data._bykey:
                 if u['code'] == RELIC_CODE and not u['mods']:
                     continue
-                if self._vanilla() and not self._server_unique_enabled(i):
+                if self._vanilla() and not is_enabled(i):
                     continue          # vanilla: enabled = 0 never drops (Azurewrath, Constricting Ring; the server rule)
                 if not u['mods'] and not self.unique_enabled(i):
                     continue                # an empty row the game never makes (2.14.6: the second "Windforce")
