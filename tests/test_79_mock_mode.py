@@ -1408,6 +1408,56 @@ def ith_items_vanish_but_keep_their_sources():
 
 
 @T.test
+def full_ith_inventory_keeps_regular_swap_charms():
+    E = engine()
+    M = E.M
+    settings = dict(abs_lvl=False, replenish=False, thorns=0, barbs=0)
+    baseline_raw, baseline = M.generate('mock_high', 'SwapBase', **settings)
+    baseline_model = M.model_from_plan(baseline, baseline_raw)
+    regular = {u.name: u.slots[0].lines for u in baseline['units'] if u.kind == 'charm'}
+    for count in (39, 40):
+        raw, plan = M.generate('mock_high', f'Swap{chr(65 + count - 39)}',
+                               ith_inv=count, ith_charms=12, **settings)
+        T.eq(len(plan['lists']), len(baseline['lists']), 'all regular lists contribute to the plan')
+        T.eq({u.name: u.slots[0].lines for u in plan['units'] if u.kind == 'charm' and not u.ith},
+             regular, 'the plan preserves every regular stat list')
+        ch = E.MC.Character(M.write_new(raw, _gen_dir(), plan['name']), E.data)
+        charms = [e.it for e in ch.items if e.it.get('code') == 'cm1 ']
+        stash = [it for it in charms if it['panel'] == 5]
+        T.eq(len({(it['x'], it['y']) for it in stash}), count + 12, 'both kinds fit without stash overlap')
+        inventory = [it for it in charms if it['panel'] == 1]
+        T.eq(len(inventory), M.CHARM_COUNT, 'the inventory stays full')
+        T.eq(sum(M._is_ith(it) for it in inventory), count, 'requested Ith charms in inventory')
+        mp = M.model_from_plan(plan, raw)
+        mc = M.model_from_character(ch)
+        T.eq(mc['stash_regular'], count, 'regular charms in the stash')
+        T.eq(M.summary_rows(mp, 'A', role='mock'), M.summary_rows(mc, 'A', role='mock'),
+             'summary and clone profile agree with the generated save')
+        for it in charms:
+            if it['panel'] == 1 and M._is_ith(it):
+                it['panel'] = 5
+            elif it['panel'] == 5 and not M._is_ith(it):
+                it['panel'] = 1
+        swapped = M.model_from_character(ch)
+        T.eq(M.category_totals(swapped, 'A'), M.category_totals(baseline_model, 'A'),
+             'swapping all regular charms back restores the target stats')
+        T.eq(M.profile_missing(swapped, 'mock', 'A'), M.profile_missing(baseline_model, 'mock', 'A'),
+             'the clone profile reflects the manual swap')
+    full = M.plan('mock_high', 'SwapFull', ith_inv=40, ith_charms=60)
+    stash = [item for (item, *_) in M._item_records(full) if item['panel'] == 5]
+    T.eq(len(stash), M.ITH_STASH_MAX, 'the placement plan fills all 100 stash cells')
+    T.eq({(it['x'], it['y']) for it in stash}, {(x, y) for y in range(10) for x in range(10)},
+         'both kinds fit in the full stash grid')
+    try:
+        M.plan('mock_high', 'SwapFull', ith_inv=40, ith_charms=61)
+    except M.PlanError as e:
+        T.eq(e.key, 'ith_charms', 'the overflow points at the stash field')
+        T.check('Stash is full' in str(e), 'the overflow explains the limit')
+    else:
+        T.check(False, 'the stash cannot hold 101 charms')
+
+
+@T.test
 def regen_remainder_on_shield_and_low_life_funky():
     """The leftover mana regen line sits on the shield (also side B of a switch), total <= cap; Funky life 40 is solvable."""
     E = engine()

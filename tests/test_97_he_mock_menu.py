@@ -210,6 +210,43 @@ def mock_generate_keeps_the_typed_values():
 
 
 @T.test
+def mock_generator_plans_all_forty_ith_charm_swaps():
+    if not AVAILABLE:
+        T.skip('no 1.14d game data or sample character')
+    import mxl_mock as M
+    import mxl_mock_gui as MG
+
+    T.chartab()
+    MG.set_mode(True)
+    T.pump(10)
+    try:
+        page = MG._state['page']
+        page.reset_fields()
+        T.pump(3)
+        page.ov['ith_inv'].set('40')
+        page.ov['ith_charms'].set('12')
+        page.ov['abs_lvl'].set(False)
+        page.ov['replenish'].set(False)
+        page.ov['thorns'].set('0')
+        page.ov['barbs'].set('1')
+        result = page.check()
+        T.check(result is not None, page.status.cget('text'))
+        if result is None:
+            return
+        raw, plan = result
+        T.eq(plan['o']['ith_inv'], 40, 'the form keeps all forty Ith charms')
+        T.check('mana after charm swaps' in page.status.cget('text'), 'the status labels the planned mana')
+        T.check(any(row[1] == 'Regular charms in the stash' and 'by hand' in row[2]
+                    for row in M.summary_rows(M.model_from_plan(plan, raw))), 'the summary explains the manual swap')
+        page.ov['ith_charms'].set('61')
+        T.check(page.check() is None, 'the form rejects a stash overflow')
+        T.check('Stash is full' in page.err['ith_charms'].cget('text'), 'the form explains the stash overflow')
+    finally:
+        page.reset_fields()
+        MG.set_mode(False)
+
+
+@T.test
 def mock_nv_states_show_by_name_on_the_charm():
     """Tester (master86): NV state Dopplezon + Just Hit ticked, "not on any charm". They were: the description
     said "State: 1 (parameter 63)". It names them now (NV state: 63 - DoppleZon ...)."""

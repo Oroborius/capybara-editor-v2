@@ -622,7 +622,7 @@ def model_from_character(ch, size=None):
     set_tables = _set_tables(data)
     set_ids = {'A': set(), 'B': set(), None: set()}
     shields = {}
-    excess = stash_ith = 0
+    excess = stash_ith = stash_regular = 0
     for e in ch.items:
         it = e.it
         code = it.get('code', '')
@@ -656,17 +656,19 @@ def model_from_character(ch, size=None):
                 units.append(Unit('jewel', f'{nm}/{j}', lists_of(s), side, ith))
         elif it.get('location') == 0 and it.get('panel') in (1, 5) and code in CHARMS:
             ith = _is_ith(it)                                    # Ith charm: a source in the INVENTORY only
-            if it.get('panel') == 5 and ith:
-                stash_ith += 1                                   # stash: no effect, the user moves it in by hand
-            elif it.get('panel') == 1:
-                units.append(Unit('charm', f"{code.strip()}@{it.get('x')},{it.get('y')}"
-                                  f"{'s' if it.get('panel') == 5 else ''}", lists_of(it), None, ith))
+            if it.get('panel') == 5:
+                if ith:
+                    stash_ith += 1
+                else:
+                    stash_regular += 1
+            else:
+                units.append(Unit('charm', f"{code.strip()}@{it.get('x')},{it.get('y')}", lists_of(it), None, ith))
     return dict(name=ch.name, cls=cls, level=st.get(12, 0), active_weapon=struct.unpack_from('<I', head, 0x10)[0],
                 base_str=st.get(0, 0), base_ene=st.get(1, 0), base_vit=st.get(3, 0),
                 base_mana_raw=st.get(9, 0), base_life_raw=st.get(7, 0), stat_points=st.get(4, 0), skills=sk,
                 units=units, set_ids=set_ids, set_data=data, set_tables=set_tables,
                 shields=shields, size=size if size is not None else len(ch.raw), excess_jewels=excess,
-                stash_ith=stash_ith)
+                stash_ith=stash_ith, stash_regular=stash_regular)
 
 
 def wrap32(x):
@@ -1440,6 +1442,9 @@ def analyze(model, side=None, bo=False, energy=False, *, targets=None):
     if model.get('stash_ith'):
         add('ith_stash', 'Ith charms in the stash', f"{model['stash_ith']}: no effect there, NOT counted - move them into "
             'the inventory by hand', WARN)
+    if model.get('stash_regular'):
+        add('regular_stash', 'Regular charms in the stash',
+            f"{model['stash_regular']}: move into the inventory by hand to apply their stats", INFO)
     add('lists', 'Stat lists', str(t['lists']), GOOD if t['lists'] <= 198 else WARN)
     v['longest'] = t['longest']
     add('lines', 'Lines per list', f"at most {t['longest']} of {LINE_CAP}",
@@ -1639,6 +1644,7 @@ class PUnit:
         self.slots = [Slot(self, i) for i in range(nlists)]
         self.socketed = False
         self.ith = False
+        self.stash = False
 
 
 # ---------------------------------------------------------------------------------- integer solvers
@@ -1782,7 +1788,10 @@ def options(preset='mock_high', **over):
     o.setdefault('dex_bug', False)
     o.setdefault('ith_weapon', False)
     o['ith_charms'] = max(0, min(ITH_STASH_MAX, int(o.get('ith_charms') or 0)))
-    o['ith_inv'] = max(0, min(CHARM_COUNT - 1, int(o.get('ith_inv') or 0)))
+    o['ith_inv'] = max(0, min(CHARM_COUNT, int(o.get('ith_inv') or 0)))
+    if o['ith_inv'] + o['ith_charms'] > ITH_STASH_MAX:
+        raise PlanError(f"Stash is full: {o['ith_inv']} regular swap charms and {o['ith_charms']} Ith charms "
+                        f"need more than {ITH_STASH_MAX} cells", key='ith_charms')
     if o['ith_weapon']:
         o['weapon'] = True
     o.setdefault('weapon', False)
@@ -1886,7 +1895,7 @@ def plan(preset='mock_high', name='Mock', **over):
         elif not o[ak] and int(o.get(mk) or 0) > 0:       # by hand: the typed mastery %
             o['aura_mast'][aid] = int(o[mk])
     nl_est = sum(6 + (2 * JEWELS if g[4] else 0) for g in list(GEAR) + ([WEAPON] if o['weapon'] and not o['ith_weapon'] else [])) \
-        + CHARM_COUNT - o['ith_inv']
+        + CHARM_COUNT
     for el in ('cold', 'fire', 'light'):                # the typed TOTAL resist -> the per-level sum
         o['rl_' + el] = res_lvl_for(o['res_' + el], o['res_flat'], o['level'])
     o['absorb'] = absorb_plan(o, nl_est)
@@ -1935,15 +1944,19 @@ def plan(preset='mock_high', name='Mock', **over):
         o['prayer_sources'] = 0
     nps = CHARM_COUNT if o['prayer_sources'] is None else max(0, min(CHARM_COUNT, int(o['prayer_sources'])))
     n_norm = CHARM_COUNT - o['ith_inv']
-    charms = [PUnit('charm', f'charm{i}', 1, 'prayer' if i < min(nps, n_norm) else 'cover') for i in range(n_norm)]
-    charms += [PUnit('charm', f'ith{i}', 1, 'ith') for i in range(o['ith_inv'])]
-    charms += [PUnit('charm', f'ithstash{i}', 1, 'ith') for i in range(o['ith_charms'])]
+    charms = [PUnit('charm', f'charm{i}', 1, 'prayer' if i < nps else 'cover') for i in range(CHARM_COUNT)]
     for c in charms[n_norm:]:
+        c.stash = True
+    ith_charms = [PUnit('charm', f'ith{i}', 1, 'ith') for i in range(o['ith_inv'])]
+    stash_ith = [PUnit('charm', f'ithstash{i}', 1, 'ith') for i in range(o['ith_charms'])]
+    for c in ith_charms + stash_ith:
         c.ith = True
+    for c in stash_ith:
+        c.stash = True
     for u in units:
         if u.ith:
             u.role = 'ith'
-    units += charms
+    units += charms[:n_norm] + ith_charms + stash_ith + charms[n_norm:]
     ith_units = [u for u in units if u.ith]
     U = {u.name: u for u in units}
     # ---- aura roles: Holy Freeze sources on the shield's jewels (then charms), one Meditation, one Thorns,
@@ -2002,7 +2015,6 @@ def plan(preset='mock_high', name='Mock', **over):
     if o.get('role') != 'funky':        # Ith items vanish: no levels, one Prayer line each keeps their source
         for u in ith_units:
             u.slots[0].add(151, AURA_LINE_MAX, PRAYER)
-    n_ith_src = 0 if o.get('role') == 'funky' else sum(1 for u in ith_units if not u.name.startswith('ithstash'))
     by_role = lambda *roles: [s for s in lists if s.unit.role in roles]
     cover_units = [u for u in units if u.role == 'cover']
     # ---- mana
@@ -2011,11 +2023,9 @@ def plan(preset='mock_high', name='Mock', **over):
         why = []
         if not o['exact'] and o.get('best_mana') and o['mana'] == o['best_mana']:
             why.append('the overheal-safe mana for your absorb values: lower the absorb')
-        if int(o.get('ith_inv') or 0):
-            why.append(f"{o['ith_inv']} Ith charms carry no lists: use fewer")
         raise PlanError(f"mana {o['mana']} cannot be hit {'exactly ' if o['exact'] else ''}on {nl} lists"
                         + (f" ({'; '.join(why)})" if why else ''),
-                        key='ith_inv' if int(o.get('ith_inv') or 0) else 'mana')
+                        key='mana')
     # the bulk lines (mana, life, str/lvl, damage: totals fixed by the targets) go on the charms first, then the
     # jewels, then the gear, like the clones (user: "build the bulk from mana% balanced with +223 mana lines" and
     # "you're not adding bulk stats to jewels/charms"); a weapon switch keeps the mana on the shield and its jewels
@@ -2153,10 +2163,12 @@ def plan(preset='mock_high', name='Mock', **over):
         n = max(len(seeds), -(-pr_lv // AURA_LINE_MAX))
         for s, v in zip(prayer_slots, spread(pr_lv, n)):
             s.add(151, v, PRAYER)
-    expect_src[PRAYER] = len(seeds) + n_ith_src
+    ith_sources = [u for u in ith_units if u.slots[0].lines and not u.stash]
+    expect_src[PRAYER] = sum(not s.unit.stash for s in seeds) + len(ith_sources)
     # ---- Prayer drain vs regen (1 + 0.1875 (L - 1) per source per 2 s pulse) and the DTM: at least the position's
     # DTM and the refill the target ES% / TK need (dtm_need), never over the LPJ ceiling (dtm_ceiling with the drain)
-    nps_all = expect_src[PRAYER]
+    # The drain budget uses the planned loadout after the regular charms are swapped back in.
+    nps_all = len(seeds) + sum(u.kind != 'charm' for u in ith_sources)
     drain = prayer_drain(pr_lv) if nps_all else 0
     drain_s = drain * nps_all / 2
     regen_s = mana['mana'] / 120 * (100 + rg['total']) / 100
@@ -2505,10 +2517,10 @@ def _item_records(P):
                             rw_list=k.slots[1].lines))
         out.append(grp)
     for i, u in enumerate(x for x in units if x.kind == 'charm'):
-        j = i - CHARM_COUNT if i >= CHARM_COUNT else i            # the stash (panel 5) takes the Ith charms past 40
+        j = i - CHARM_COUNT if u.stash else i
         out.append([dict(flags=FLAG_IDENTIFIED | FLAG_ALWAYS | (FLAG_RUNEWORD if u.ith else 0), version=ITEM_VERSION,
                          location=0, equipped=0, runeword_id=0xFFFF, rw_list=[] if u.ith else None,
-                         x=j % 10, y=j // 10, panel=5 if i >= CHARM_COUNT else 1, code='cm1 ', socketed_count=0, id=rng.getrandbits(32),
+                         x=j % 10, y=j // 10, panel=5 if u.stash else 1, code='cm1 ', socketed_count=0, id=rng.getrandbits(32),
                          ilvl=90, quality=CHARM_QUALITY, image=None, auto_affix=None, subquality=1, realm_bit=0,
                          lists=[u.slots[0].lines])])
     return out
@@ -2585,7 +2597,8 @@ def generate(preset='mock_high', name='Mock', *, allow_invalid_name=False, **ove
             P = plan(preset, name, **dict(over, thorns=th, barbs=pick_barbs(th, max(ba, cap), dr, pct, es)))
     raw = build(P)
     if len(raw) >= FILE_LIMIT:
-        raise PlanError(f'{len(raw)} bytes: over the 8 KB save limit')
+        hint = ' (includes the stashed regular swap charms)' if o['ith_inv'] else ''
+        raise PlanError(f'{len(raw)} bytes: over the 8 KB save limit{hint}')
     return raw, P
 
 
@@ -2634,8 +2647,14 @@ def model_from_plan(P, raw=None):
     o = P['o']
     set_tables = _set_tables(_DATA)
     units, set_ids, shields = [], {'A': set(), 'B': set(), None: set()}, {}
-    stash_ith = 0
+    stash_ith = stash_regular = charm_index = 0
     for u in P['units']:
+        if u.stash:
+            if u.ith:
+                stash_ith += 1
+            else:
+                stash_regular += 1
+            continue
         L = [list(s.lines) for s in u.slots]
         if u.ith and u.kind != 'jewel':
             L.append([])                                   # the Ith item's empty runeword list
@@ -2650,12 +2669,8 @@ def model_from_plan(P, raw=None):
         elif u.kind == 'jewel':
             nm = f'{u.parent.code.strip()}@{u.parent.body}/{[k for k in P["units"] if k.parent is u.parent].index(u)}'
         else:
-            i = [x for x in P['units'] if x.kind == 'charm'].index(u)
-            j = i % CHARM_COUNT
-            nm = f"cm1@{j % 10},{j // 10}{'s' if i >= CHARM_COUNT else ''}"
-        if u.name.startswith('ithstash'):
-            stash_ith += 1                                 # stash Ith charms count for nothing
-            continue
+            nm = f"cm1@{charm_index % 10},{charm_index // 10}"
+            charm_index += 1
         if u.kind == 'gear' and set_tables[0]:
             main = L[:1] + L[6:]
             units.append(Unit(u.kind, nm, main, u.side, u.ith, set_id=u.set_id, set_lists=L[1:6]))
@@ -2668,7 +2683,7 @@ def model_from_plan(P, raw=None):
                 skills={first + i: lv for i, lv in enumerate(sk) if lv}, units=units, set_ids=set_ids, set_data=_DATA, set_tables=set_tables,
                 shields=shields, size=len(raw) if raw is not None else len(build(P)), excess_jewels=0, es=o['es'],
                 target_tk=o['tk'],
-                stash_ith=stash_ith)
+                stash_ith=stash_ith, stash_regular=stash_regular)
 
 
 # ---------------------------------------------------------------------------------- categories and the profile
@@ -2789,7 +2804,8 @@ def summary_rows(model, side=None, bo=False, role=None):
     v = a['values']
     rows = []
     status = {k: (lab, txt, st) for k, lab, txt, st in a['checks']}
-    for k in ('mana', 'offscreen', 'regen', 'life', 'damage', 'hf', 'stun', 'delirium', 'size', 'lines', 'lists'):
+    for k in ('mana', 'offscreen', 'regen', 'life', 'damage', 'hf', 'stun', 'delirium', 'size', 'lines', 'lists',
+              'ith_stash', 'regular_stash'):
         if k in status:
             lab, txt, st = status[k]
             rows.append(('Caps', lab, txt, st))
@@ -2855,7 +2871,7 @@ FIELDS = (
                       ('replenish', 'Replenish life (bulk lines)', 'bool', None))),
     ('Auras', (('prayer', 'Prayer level', 'int', (0, UNCAPPED)),
                ('prayer_sources', 'Prayer sources', 'int', (0, CHARM_COUNT)),
-               ('ith_inv', 'Ith charms (inventory)', 'int', (0, CHARM_COUNT - 1)),
+               ('ith_inv', 'Ith charms (inventory)', 'int', (0, CHARM_COUNT)),
                ('ith_charms', 'Ith charms (stash, move in by hand)', 'int', (0, ITH_STASH_MAX)),
                ('oak', 'Oak Sage level', 'int', (0, UNCAPPED)),
                ('thorns', 'Thorns level', 'int', (0, UNCAPPED)),
@@ -2926,6 +2942,7 @@ HINTS = dict(tk='hard TK points 0-99 (default 31; 31: band 524288, 30: funky 104
              life='max life after BO, under 8388607', oak='Oak Sage total level (life %), one source per gear item',
              prayer='total Prayer level (31 per list = 5518); its drain (1 + 0.1875 (L - 1) per source per 2 s) '
                     'must stay under the mana regen', prayer_sources='Prayer charms 0-40',
+             ith_inv='Each inventory Ith charm sends a regular charm to the stash. Swap it back in to apply its stats.',
              thorns='Thorns total level (one source); solved first: the most the lists take whose return stays '
                     'safe with ES up and gone', barbs='Barbs total level (one source); 0 unless Thorns alone is '
                     'not safe',
@@ -3152,7 +3169,8 @@ def plan_line(P, raw):
     """One line about a plan: mana and band, off-screen mana, lists used of the 198 the game keeps, bytes."""
     b = band_info(P.get('side_a_mana', P['mana']['mana']), P['o']['tk'])
     st = 'funky' if b['funky'] else 'good' if b['good'] else 'BAD'
-    return (f"mana {_num(P['mana']['mana'])} ({st}), off-screen {_num(b['offscreen'])}, lists {len(P['lists'])}/198, "
+    mana_label = 'mana after charm swaps' if P['o']['ith_inv'] else 'mana'
+    return (f"{mana_label} {_num(P['mana']['mana'])} ({st}), off-screen {_num(b['offscreen'])}, lists {len(P['lists'])}/198, "
             f"{len(raw)}/{FILE_LIMIT - 1} bytes")
 
 
