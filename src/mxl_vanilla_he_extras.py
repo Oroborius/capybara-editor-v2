@@ -183,9 +183,7 @@ def open_extras(win, entry=None, group='Basic1'):
     top.geometry(f'{min(width, top.winfo_screenwidth())}x{min(height, top.winfo_screenheight() - 24)}')
     header = ttk.Frame(top, padding=pixels(top, 8, 3))
     header.pack(fill='x')
-    entries = extras_entries(win.ch, include_socketed=True)
-    if (picked := picked_entry(win)) is not None:
-        entries.append((picked, PICKED))
+    entries = listed_items(win)
     total = sum(1 + len(e.it.get('socketed', ())) for e, owner in entries if not isinstance(owner, SocketChild))
     def box(text, width, disabled=False, anchor='center'):
         cell = tk.Entry(header, width=width, font=font(), justify=anchor, relief='sunken', bd=2,
@@ -199,7 +197,10 @@ def open_extras(win, entry=None, group='Basic1'):
 
     selected_decode = getattr(win, 'he_decode_version', decode_version(win.ch.version))
     ttk.Label(header, text='Total Number of Items\n(including in sockets)', justify='right').grid(row=0, column=0)
-    box(str(total), 4, True).grid(row=0, column=1, padx=(4, 12))
+    item_count = tk.StringVar(value=str(total))
+    count_box = box('', 4, True)
+    count_box.configure(textvariable=item_count)
+    count_box.grid(row=0, column=1, padx=(4, 12))
     ttk.Label(header, text='Item Edit\nBit Offset', justify='left').grid(row=0, column=2)
     offset = tk.StringVar(value='?')
     shown = tk.Entry(header, textvariable=offset, width=4, font=font(), relief='sunken', bd=2,
@@ -217,8 +218,14 @@ def open_extras(win, entry=None, group='Basic1'):
     for page, caption in zip(pages, TABS):
         notebook.add(page, text=caption)
     character_hex(pages[0], win)
-    binary_compare(pages[1], win, entries)
-    ItemEdit(pages[2], win, entries, entry, group, offset)
+    refresh_binary = binary_compare(pages[1], win, entries)
+
+    def refresh(updated):
+        item_count.set(sum(1 + len(e.it.get('socketed', ())) for e, owner in updated
+                           if not isinstance(owner, SocketChild)))
+        refresh_binary(updated)
+
+    ItemEdit(pages[2], win, entries, entry, group, offset, refresh)
     create_items(pages[3], win)
     notebook.select(pages[2])
     center_mouse(top)
@@ -438,13 +445,26 @@ def _area(entry, owner):
     return f'{panel}({it["x"] + 1},{it["y"] + 1})' if panel else 'Character'
 
 
-def item_list(parent, win, entries, height):
+def listed_items(win):
+    entries = extras_entries(win.ch, include_socketed=True)
+    if (picked := picked_entry(win)) is not None:
+        entries.append((picked, PICKED))
+    return entries
+
+
+def fill_item_list(widget, win, entries):
     from mxl_rc_menu import clean_name
-    widget = tk.Listbox(parent, exportselection=False, width=29, height=height)
+
+    widget.delete(0, 'end')
     for entry, owner in entries:
         widget.insert('end', f'{len(entry.blob)} {_area(entry, owner)}: {clean_name(win, entry)}')
     if entries:
         widget.selection_set(0)
+
+
+def item_list(parent, win, entries, height):
+    widget = tk.Listbox(parent, exportselection=False, width=29, height=height)
+    fill_item_list(widget, win, entries)
     return widget
 
 
@@ -496,9 +516,11 @@ def binary_compare(page, win, entries):
     ttk.Label(page, text='Bits are shown in reverse byte order.', style='HexTitle.TLabel').grid(row=1, column=0, sticky='w')
     page.columnconfigure(0, weight=1)
     states = []
+    lists = []
     for index in range(2):
         address, text = tk.StringVar(), tk.StringVar()
         items = item_list(page, win, entries, 4)
+        lists.append(items)
         items.grid(row=2 + 3 * index, column=1, rowspan=2, sticky='nsew')
         nav = ttk.Frame(page, style='Peach.TFrame')
         nav.grid(row=3 + 3 * index, column=0, sticky='sw')
@@ -511,7 +533,9 @@ def binary_compare(page, win, entries):
 
         def show(step=0, items=items, address=address, text=text, index=index):
             sel = items.curselection()
+            states[index] = None
             if not sel:
+                text.set('')
                 return
             entry, owner = entries[sel[0]]
             entry = current_extras_entry(win, entry, owner)
@@ -610,6 +634,16 @@ def binary_compare(page, win, entries):
     for label, callback in (('Remove Bits', lambda: shift(False)), ('Insert Bits', lambda: shift(True)),
                             ('Save Binary Item', write)):
         ttk.Button(controls, text=label, command=callback).pack(side='left', padx=2)
+
+
+    def refresh(updated):
+        entries[:] = updated
+        for widget in lists:
+            fill_item_list(widget, win, entries)
+        first()
+        show()
+
+    return refresh
 
 
 def browse_attributes(parent, choices, select, anchor=None):
@@ -768,8 +802,9 @@ class ItemEdit:
     MAGIC = {'Magic': 'stats', 'Runeword Magic': 'stats_runeword',
              **{f'Set{i + 1} Magic': f'set_stats_{i}' for i in range(5)}}
 
-    def __init__(self, page, win, entries, initial, group, offset):
+    def __init__(self, page, win, entries, initial, group, offset, refresh_binary=None):
         self.page, self.win, self.entries, self.offset = page, win, entries, offset
+        self.refresh_binary = refresh_binary
         self.record, self.children, self.entry = {}, [], None
         self.offsets = {}
         self.decode_error = ''
@@ -802,6 +837,8 @@ class ItemEdit:
             ('Test Item for Errors', self.test),
         ):
             ttk.Button(buttons, text=caption, command=callback, width=23).pack(fill='x', pady=1)
+        self.delete_button = ttk.Button(left, text='Delete Item', command=self.delete_item, state='disabled')
+        self.delete_button.pack(fill='x')
         ttk.Button(left, text='Delete Magic Attribute - ALL ITEMS', command=self.delete_all).pack(fill='x')
         middle = ttk.Frame(outer, style='Peach.TFrame')
         middle.pack(side='left', fill='y', padx=4)
@@ -847,6 +884,8 @@ class ItemEdit:
             self.error('The selected item has changed.')
             return
         self.selection, self.entry = index, entry
+        self.delete_button.configure(state='normal' if isinstance(owner, SocketChild)
+                                     and allows(self.win, 'item') else 'disabled')
         self.original = bytes(entry.blob)
         self.removed = None
         self.dirty = False
@@ -1421,9 +1460,11 @@ class ItemEdit:
             put_picked_up(self.win, self.original)
 
     def remove_child(self):
-        from mxl_creator import encode_item
-        from mxl_socket_menu import _drop_runeword
-
+        if not allows(self.win, 'item') or self.entry is None:
+            return
+        if isinstance(self.entries[self.selection][1], SocketChild):
+            self.stage_selected_child(pick_up=True)
+            return
         if not self.children:
             return
         if self.removed is not None:
@@ -1431,13 +1472,47 @@ class ItemEdit:
             return
         index = simpledialog.askinteger('Remove socketed Item', 'Socketed item number',
                                         minvalue=1, maxvalue=len(self.children), parent=self.page)
-        if index is None:
+        if index is not None:
+            self.stage_child_removal(index - 1, pick_up=True)
+
+    def delete_item(self):
+        if (self.entry is not None and allows(self.win, 'item')
+                and isinstance(self.entries[self.selection][1], SocketChild)):
+            self.stage_selected_child(pick_up=False)
+
+    def stage_selected_child(self, *, pick_up):
+        _, owner = self.entries[self.selection]
+        if self.dirty:
+            self.error('Save or discard the buffered socketed item changes first.')
             return
         try:
-            child = dict(self.children[index - 1], location=0, equipped=0, x=0, y=0, panel=1)
-            blob = encode_item(child, self.win.data)
-            self.removed = blob
-            self.children.pop(index - 1)
+            current = current_extras_entry(self.win, self.entry, owner)
+            if current is None:
+                raise CharError('The selected socketed item has changed. Reopen Extras and try again.')
+            # A parent's socket rows are contiguous and follow its own row.
+            parent_index = self.selection - owner.index - 1
+        except ITEM_ERRORS as error:
+            self.error(error)
+            return
+        if not pick_up and not messagebox.askyesno(
+                'Delete Item', 'Delete the selected socketed item? Use Save Modified Item to apply.',
+                parent=self.page):
+            return
+        self.items.selection_clear(0, 'end')
+        self.items.selection_set(parent_index)
+        self.items.see(parent_index)
+        self.load()
+        if self.selection == parent_index and self.record:
+            self.stage_child_removal(owner.index, pick_up=pick_up)
+
+    def stage_child_removal(self, index, *, pick_up):
+        from mxl_socket_menu import _drop_runeword
+
+        try:
+            if pick_up:
+                child = dict(self.children[index], location=0, equipped=0, x=0, y=0, panel=1)
+                self.removed = encode_modified(child, [], self.win.data)
+            self.children.pop(index)
             self.record['socketed_count'] = len(self.children)
             _drop_runeword(self.record)
             self.dirty = True
@@ -1528,13 +1603,22 @@ class ItemEdit:
             self.error(error)
             return
         entry = current_extras_entry(self.win, Entry(self.entry.it, blob), owner)
-        if entry is None:
-            return
-        self.entries[self.selection] = entry, owner
-        self.entry, self.original, self.dirty = entry, blob, False
+        self.dirty = False
         if self.removed is not None:
             put_picked_up(self.win, self.removed)
             self.removed = None
+        self.entries[:] = listed_items(self.win)
+        key = binary_key(entry, owner) if entry is not None else None
+        index = next((i for i, (item, where) in enumerate(self.entries)
+                      if where is owner is PICKED or binary_key(item, where) == key), 0)
+        fill_item_list(self.items, self.win, self.entries)
+        self.items.selection_clear(0, 'end')
+        self.items.selection_set(index)
+        self.items.see(index)
+        self.initial = next(iter(self.tree.selection()), 'Basic1').split(':')[0]
+        self.load()
+        if self.refresh_binary is not None:
+            self.refresh_binary(self.entries)
 
     def delete_all(self):
         from mxl_rc_menu import _ask_pick, _creator_for

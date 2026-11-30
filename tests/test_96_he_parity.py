@@ -408,6 +408,100 @@ def vanilla_extended_pickers_and_socket_child_replacement():
 
 
 @T.test
+def extras_removes_socketed_jewels_and_refreshes_item_rows():
+    if not AVAILABLE:
+        T.skip('vanilla game data or sample character is unavailable')
+    from unittest.mock import patch
+    from mxl_char import Character
+    from mxl_creator import Creator, decode_blob
+    from mxl_vanilla_he_extras import ItemEdit, encode_modified, open_extras
+    from mxl_vanilla_he_items import SocketChild, extras_entries, picked_entry, replace_item
+
+    win = T.chartab()
+    original = bytes(win.ch.raw)
+    old_clip = getattr(win.app, '_capy_clip', None)
+    parent = next(e for e in win.ch.items if len(e.it.get('socketed', ())) >= 2)
+    fields = ('code', 'location', 'equipped', 'x', 'y', 'panel')
+    position = tuple(parent.it.get(key) for key in fields)
+
+    def saved_parent(ch):
+        return next(entry for entry in ch.items if tuple(entry.it.get(key) for key in fields) == position)
+
+    record, _ = decode_blob(parent.blob, win.data, exact=True)
+    creator = Creator(win.data)
+    jewel_blob, _ = creator.build(creator.new_spec('magic', 'jew '))
+    jewel, _ = decode_blob(jewel_blob, win.data, exact=True)
+    jewel['stats'] = [dict(id=31, param=None, value=12)]
+    record['socketed_count'] = 2
+    fixture = encode_modified(record, [jewel, dict(jewel, id=jewel['id'] ^ 1)], win.data)
+    editors = []
+    top = None
+
+    def capture(*args):
+        editors.append(ItemEdit(*args))
+
+    def child_rows(editor):
+        return [i for i, (_, owner) in enumerate(editor.entries)
+                if isinstance(owner, SocketChild) and owner.parent is editor.entry]
+
+    try:
+        replace_item(win, parent, bytes(parent.blob), fixture, 'Set up socketed jewels', False)
+        parent = next(e for e in win.ch.items if e.blob == fixture)
+        with patch('mxl_vanilla_he_extras.ItemEdit', side_effect=capture):
+            top = open_extras(win, parent)
+        editor, = editors
+        T.eq(len(child_rows(editor)), 2, 'both jewels are listed')
+        before = Path(win.ch.path).read_bytes()
+        with patch('mxl_vanilla_he_extras.simpledialog.askinteger', return_value=1):
+            editor.remove_child()
+        T.eq(Path(win.ch.path).read_bytes(), before, 'removal is buffered')
+        editor.save()
+        T.eq(len(child_rows(editor)), 1, 'saved removal refreshes the socket rows')
+        T.eq(picked_entry(win).it['code'], 'jew ', 'removed jewel goes to Picked Up')
+        index, = child_rows(editor)
+        T.check('Socket 1: ' in editor.items.get(index), 'remaining jewel is renumbered')
+        editor.items.selection_clear(0, 'end')
+        editor.items.selection_set(index)
+        editor.load()
+        T.eq(editor.record['code'], 'jew ', 'renumbered jewel is editable')
+        with patch('mxl_vanilla_he_extras.messagebox.askyesno', return_value=True):
+            editor.delete_attribute(31)
+        top = None
+        parent = saved_parent(win.ch)
+        _, children = decode_blob(parent.blob, win.data, exact=True)
+        T.eq(children[0]['stats'], [], 'bulk deletion clears the attribute and keeps the jewel')
+        with patch('mxl_vanilla_he_extras.ItemEdit', side_effect=capture):
+            top = open_extras(win, parent)
+        editor = editors[-1]
+        index, = child_rows(editor)
+        editor.items.selection_clear(0, 'end')
+        editor.items.selection_set(index)
+        editor.load()
+        clip = win.app._capy_clip
+        editor.remove_child()
+        T.check(editor.dirty and not editor.children, 'Remove to Picked Up works from the socket row')
+        T.check(win.app._capy_clip is clip, 'buffering a removal preserves Picked Up')
+        editor.items.selection_clear(0, 'end')
+        editor.items.selection_set(index)
+        with patch('mxl_vanilla_he_extras.messagebox.askyesno', return_value=True):
+            editor.load()
+            editor.delete_button.invoke()
+        editor.save()
+        reopened = Character(win.ch.path, win.data)
+        saved = saved_parent(reopened)
+        saved_record, children = decode_blob(saved.blob, win.data, exact=True)
+        T.eq((saved_record['sockets'], saved_record['socketed_count'], children),
+             (record['sockets'], 0, []), 'deleting the jewel keeps the parent and its empty sockets')
+        T.check(win.app._capy_clip is clip, 'deleting a jewel preserves Picked Up')
+    finally:
+        if top is not None:
+            top.destroy()
+        win.app._capy_clip = old_clip
+        Path(win.ch.path).write_bytes(original)
+        win.reload()
+
+
+@T.test
 def vanilla_item_editor_clears_stale_selection_on_opaque_record():
     if not AVAILABLE:
         T.skip('vanilla game data or sample character is unavailable')
