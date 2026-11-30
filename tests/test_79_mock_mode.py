@@ -687,6 +687,51 @@ def every_preset_has_every_clone_category():
 
 
 @T.test
+def aura_switch_round_trips_both_weapon_sets():
+    E = engine()
+    M = E.M
+    over = dict(hf_shield_sources=2, hsk_shield_sources=1, hsk_level=90, hsk_sources=2,
+                hfire_shield_sources=1, hfire_level=90, hfire_sources=3, prayer_shield_sources=1)
+    raw, plan = M.generate('balance_switch', 'AuraSwap', **over)
+    preview = M.model_from_plan(plan, raw)
+    path = M.write_new(raw, _gen_dir(), 'AuraSwap')
+    reopened = M.model_from_character(E.MC.Character(path, E.data))
+    T.eq(M.aura_switch_rows(preview), M.aura_switch_rows(reopened), 'both sides match the saved auras')
+    for aid, counts in ((M.HOLY_FREEZE, (7, 5)), (M.HOLY_SHOCK, (2, 1)),
+                        (M.HOLY_FIRE, (3, 2)), (M.PRAYER, (40, 39))):
+        a, b = (M.totals(reopened, side) for side in ('A', 'B'))
+        T.eq(tuple(sum(t['sources'].get(aid, {}).values()) for t in (a, b)), counts, M.AURA_NAMES[aid])
+    T.eq(a['aura_lv'][M.HOLY_FREEZE], 3100, 'set I keeps its planned level')
+    T.check(b['aura_lv'][M.HOLY_FREEZE] < 3100, 'automatic set II level follows the remaining lines')
+
+    _, plan = M.generate('balance_switch', 'AuraLevel', hf_shield_sources=2, hf_level_b=3101)
+    rows = M.aura_switch_rows(M.model_from_plan(plan))
+    T.check(('Weapon set auras', 'Holy Freeze', 'I L3100 ×7 / II L3101 ×5', M.INFO) in rows,
+            'a higher level on set II keeps five sources')
+    T.eq(M.edited({'hf_shield_sources': '0'}, M.prefill('balance_switch')), {'hf_shield_sources': 0},
+         'an explicit zero differs from the preset arrangement')
+    _, plan = M.generate('balance_switch', 'AuraZero', hf_shield_sources=0, hf_level_b=2800)
+    rows = M.aura_switch_rows(M.model_from_plan(plan))
+    T.check(('Weapon set auras', 'Holy Freeze', 'I L3100 ×7 / II L2800 ×7', M.INFO) in rows,
+            'the level can drop with all sources shared')
+    try:
+        M.plan('funky', switch='balance', mana_b=1048576, prayer_shield_sources=1)
+    except M.PlanError as e:
+        T.eq(e.key, 'prayer_shield_sources', 'Prayer on a Funky switch is refused')
+    else:
+        T.check(False, 'Prayer allowed on a Funky switch')
+    for changes, field in ((dict(hf_shield_sources=8), 'hf_shield_sources'),
+                           (dict(hf_shield_sources=7, hsk_shield_sources=1, hsk_level=90), 'hsk_shield_sources'),
+                           (dict(hf_shield_sources=2, hf_level_b=1), 'hf_level_b')):
+        try:
+            M.plan('balance_switch', **changes)
+        except M.PlanError as e:
+            T.eq(e.key, field, 'unreachable aura targets identify their field')
+        else:
+            T.check(False, 'unreachable aura target accepted')
+
+
+@T.test
 def plan_model_matches_the_written_save():
     """The summary panel of the generator (model_from_plan, no file) shows what the analyzer reads from the
     written save, on both weapon sides: same checks, same summary rows; an inactive switch counts nothing."""

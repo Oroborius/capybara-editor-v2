@@ -1863,6 +1863,73 @@ _AURA_KEY = {OAK: 'oak', BARBS: 'barbs', MEDITATION: 'med', HOLY_FREEZE: 'hf_lev
             THORNS: 'thorns', HOLY_FIRE: 'hfire_level'}
 
 
+# Source counts are for weapon set I. A switch removes those sources from set II.
+SWITCH_AURAS = ((HOLY_FREEZE, 'hf'), (HOLY_SHOCK, 'hsk'), (HOLY_FIRE, 'hfire'), (PRAYER, 'prayer'))
+AURA_SWITCH_RULE = ("For competing auras of the same skill, the highest level wins. "
+                    "Mock item aura lines supply the equipped level, and source counts track the items that pulse.")
+
+
+def _aura_roles(o, jewels, counts):
+    """Reserve the requested shield jewels before placing any of the shared sources."""
+    shield = [u for u in jewels if u.parent.name == 'shield']
+    shared = [u for u in jewels if u.side is None]
+    custom = {}
+    for aid, role in SWITCH_AURAS:
+        key = role + '_shield_sources'
+        count = o.get(key)
+        level = int(o.get(role + '_level_b') or 0)
+        if count is None and not level:
+            continue
+        n = int(count or 0)
+        if not o['switch']:
+            raise PlanError('Enable the weapon switch to change its auras', key=key if count is not None else role + '_level_b')
+        if aid == PRAYER and o['role'] == 'funky':
+            raise PlanError('Funky builds cannot use a Prayer aura', key=key if count is not None else role + '_level_b')
+        if not 0 <= n <= min(counts[role], len(shield)):
+            raise PlanError(f'{AURA_NAMES[aid]} needs 0–{min(counts[role], len(shield))} shield sources', key=key)
+        for u in shield[:n]:
+            u.role = role
+        del shield[:n]
+        custom[aid] = n, level
+
+    for aid, role in sorted(SWITCH_AURAS[:-1], key=lambda aura: aura[0] not in custom):
+        shield_count, _ = custom.get(aid, (0, 0))
+        candidates = shared if aid in custom else jewels
+        pool = [u for u in candidates if u.role == 'cover']
+        n = counts[role] - shield_count
+        if n > len(pool):
+            where = 'shared' if aid in custom else 'gear'
+            raise PlanError(f'{AURA_NAMES[aid]} needs {n} {where} jewels, {len(pool)} available', key=role + '_sources')
+        for u in pool[:n]:
+            u.role = role
+    return custom
+
+
+def _place_aura(aid, total, seeds, pool, level_b=0):
+    """Fit an equipped aura into the stat lists while keeping one line per requested source."""
+    key = _AURA_KEY.get(aid, 'prayer')
+    if total < len(seeds):
+        raise PlanError(f'{AURA_NAMES[aid]}: {total} levels for {len(seeds)} sources', key=key)
+    targets = seeds + pool
+    if level_b:
+        shared = [s for s in targets if s.unit.side is None and not s.unit.stash]
+        exclusive = [s for s in targets if s not in shared]
+        shared_seeds = sum(s in shared for s in seeds)
+        lo = max(shared_seeds, total - AURA_LINE_MAX * len(exclusive))
+        hi = min(AURA_LINE_MAX * len(shared), total - (len(seeds) - shared_seeds))
+        if lo <= hi:
+            level = max(lo, min(level_b, hi))
+            _place_aura(aid, level, shared[:shared_seeds], shared[shared_seeds:])
+            n = len(seeds) - shared_seeds
+            _place_aura(aid, total - level, exclusive[:n], exclusive[n:])
+            return
+    n = max(len(seeds), -(-total // AURA_LINE_MAX))
+    if len(targets) < n:
+        raise PlanError(f'{AURA_NAMES[aid]}: {total} levels need {n} lists, {len(targets)} free', key=key)
+    for s, v in zip(targets, spread(total, n)):
+        s.add(151, v, aid)
+
+
 def plan(preset='mock_high', name='Mock', **over):
     """The whole character as data: units with their stat lists, header values, targets and the expected
     analyzer results. Raises PlanError when a target cannot be hit on the list budget."""
@@ -1965,22 +2032,12 @@ def plan(preset='mock_high', name='Mock', **over):
     # Holy Freeze sources on gear jewels (shield first), like the reference clone-05; charms stay Prayer
     hf_jewels = [u for r in ('shield', 'helm', 'armor', 'amulet', 'ring1', 'ring2', 'weapon')
                  for u in units if u.kind == 'jewel' and u.parent.name == r and not u.ith]
-    if H > len(hf_jewels):
-        raise PlanError(f'{H} Holy Freeze sources: at most {len(hf_jewels)} (gear jewels; charms stay Prayer)',
-                        key='hf_sources')
-    for u in hf_jewels[:H]:
-        u.role = 'hf'
-    HS = (max(1, int(o['hsk_sources'] or 0)) if int(o['hsk_level'] or 0) else 0)
-    if H + HS > len(hf_jewels):
-        raise PlanError(f'{HS} Holy Shock sources: at most {len(hf_jewels) - H} more gear jewels', key='hsk_sources')
-    for u in hf_jewels[H:H + HS]:
-        u.role = 'hsk'
-    HFI = (max(1, int(o['hfire_sources'] or 0)) if int(o['hfire_level'] or 0) else 0)   # Holy Fire: same recipe
-    if H + HS + HFI > len(hf_jewels):
-        raise PlanError(f'{HFI} Holy Fire sources: at most {len(hf_jewels) - H - HS} more gear jewels',
-                        key='hfire_sources')
-    for u in hf_jewels[H + HS:H + HS + HFI]:
-        u.role = 'hfire'
+    HS = max(1, int(o['hsk_sources'] or 0)) if o['hsk_level'] else 0
+    HFI = max(1, int(o['hfire_sources'] or 0)) if o['hfire_level'] else 0
+    aura_switch = _aura_roles(o, hf_jewels, dict(hf=H, hsk=HS, hfire=HFI, prayer=nps))
+    n_prayer_shield = aura_switch.get(PRAYER, (0, 0))[0]
+    for c in charms[:n_prayer_shield]:
+        c.role = 'cover'
     # ---- Thorns first, Barbs only if still needed (user): against the flat DR the plan writes (one line per list)
     # and the target ES% of the form; a user's Thorns / Barbs stay as typed (the analyzer warns)
     es = Fraction(o['es'], 100)
@@ -2133,20 +2190,11 @@ def plan(preset='mock_high', name='Mock', **over):
         if not seeds:
             continue
         expect_src[aid] = len(seeds)
-        if total < len(seeds):
-            raise PlanError(f'{AURA_NAMES[aid]}: {total} levels for {len(seeds)} sources', key=_AURA_KEY.get(aid))
-        n = max(len(seeds), -(-total // AURA_LINE_MAX))
-        vals = spread(total, n)
         first = [u.slots[0] for u in seeds]
         pool = [s for s in lists if s.unit.role in allowed and s not in first and s.room() > 0
                 and (s.unit.kind != 'charm' or s.unit.role == src_role)]
         pool.sort(key=lambda s: (s.unit.role != src_role, len(s.lines)))
-        targets = first + pool
-        if len(targets) < n:
-            raise PlanError(f'{AURA_NAMES[aid]}: {total} levels need {n} lists, {len(targets)} free',
-                            key=_AURA_KEY.get(aid))
-        for s, v in zip(targets, vals):
-            s.add(151, v, aid)
+        _place_aura(aid, total, first, pool, aura_switch.get(aid, (0, 0))[1])
     # A unit's highest aura id supplies its source. Put passive Prayer levels
     # on units already carrying a higher aura to preserve the requested Prayer sources.
     prayer_units = {u for u in units if u.role == 'prayer'
@@ -2160,9 +2208,7 @@ def plan(preset='mock_high', name='Mock', **over):
         if not len(seeds) <= pr_lv <= AURA_LINE_MAX * len(prayer_slots):
             raise PlanError(f'Prayer {pr_lv}: {len(seeds)} sources need {len(seeds)}-'
                             f'{AURA_LINE_MAX * len(prayer_slots)} levels', key='prayer')
-        n = max(len(seeds), -(-pr_lv // AURA_LINE_MAX))
-        for s, v in zip(prayer_slots, spread(pr_lv, n)):
-            s.add(151, v, PRAYER)
+        _place_aura(PRAYER, pr_lv, seeds, prayer_slots[len(seeds):], aura_switch.get(PRAYER, (0, 0))[1])
     ith_sources = [u for u in ith_units if u.slots[0].lines and not u.stash]
     expect_src[PRAYER] = sum(not s.unit.stash for s in seeds) + len(ith_sources)
     # ---- Prayer drain vs regen (1 + 0.1875 (L - 1) per source per 2 s pulse) and the DTM: at least the position's
@@ -2286,13 +2332,53 @@ def plan(preset='mock_high', name='Mock', **over):
                             'an Ith weapon or a dex-bug weapon with unmet requirements', key='weapon')
     P = dict(o=o, units=units, lists=lists, U=U, mana=mana, regen=rg, life=life, smite=sm, stun=stun,
              hf_mastery=hf_mast, expect_sources=expect_src, name=name, rng_seed=rng.getrandbits(64),
-             dmg_target=dmg_target, pvm=pvm, balance=dtm_info)
+             dmg_target=dmg_target, pvm=pvm, balance=dtm_info, aura_switch=aura_switch)
     _switch(P)
     _fill_absorb(P)
     over_cap = [f'{s.unit.name}#{s.idx}' for u in P['units'] for s in u.slots if s.count() > LINE_CAP]
     if over_cap:
         raise PlanError(f"more than {LINE_CAP} lines in {', '.join(over_cap[:4])}")
     return P
+
+
+def _switch_auras(P, copies):
+    """Write the switch shield's aura lines. Passive lines change the level without adding a pulse source."""
+    custom = P['aura_switch']
+    if not custom:
+        return
+    for u in copies:
+        source = Unit(u.kind, u.name, [s.lines for s in u.slots]).source()
+        if source in custom:
+            for s in u.slots:
+                # Clearing the source also clears its passive lines, which could otherwise become sources.
+                s.lines = [line for line in s.lines if line[0] != 151]
+
+    # An explicit level replaces the copied shield's contribution. Read the shared baseline through the
+    # Analyzer so stash charms, Ith items, and inactive set lists are treated exactly as in a reopened save.
+    configured = {aid: level for aid, (_, level) in custom.items() if level}
+    if not configured:
+        return
+    for u in copies:
+        for s in u.slots:
+            s.lines = [line for line in s.lines if not (line[0] == 151 and line[1] in configured)]
+    shared = totals(model_from_plan(P), 'B')
+    for aid, role in SWITCH_AURAS:
+        if aid not in configured:
+            continue
+        level = configured[aid]
+        base = shared['aura_lv'].get(aid, 0)
+        key = role + '_level_b'
+        if not shared['sources'].get(aid):
+            raise PlanError(f'{AURA_NAMES[aid]} needs a shared source for a weapon set II level', key=key)
+        slots = [s for u in copies for s in u.slots
+                 if (u.kind == 'jewel' or s.idx == 0) and s.ok(151, aid)
+                 and any(stat == 151 and skill > aid for stat, skill, _ in
+                         (line for slot in (u.slots if u.kind == 'jewel' else u.slots[:1]) for line in slot.lines))]
+        capacity = AURA_LINE_MAX * len(slots)
+        if not base <= level <= base + capacity:
+            raise PlanError(f'Weapon set II level must be {base}–{base + capacity} with this loadout', key=key)
+        for s, value in zip(slots, split(level - base, AURA_LINE_MAX)):
+            s.add(151, value, aid)
 
 
 def _switch(P):
@@ -2351,6 +2437,7 @@ def _switch(P):
     P['side_b'] = dict(mana=mb)
     P['side_a_mana'] = P['mana']['mana']
     P['units'] += copies
+    _switch_auras(P, copies)
 
 
 def absorb_plan(o, nl):
@@ -2636,6 +2723,7 @@ def summary(P, raw=None):
         out.append(f"overheal-safe mana {o['best_mana']}")
     if P.get('side_b'):
         out.append(f"side B mana {_num(P['side_b']['mana'])}")
+        out.extend(f'{name}: {text}' for _, name, text, _ in aura_switch_rows(model_from_plan(P, raw)))
     if raw is not None:
         out.append(f'{len(raw)} bytes')
     return out
@@ -2795,6 +2883,21 @@ def source_groups(names):
     return res
 
 
+def aura_switch_rows(model):
+    """Both weapon sets' equipped aura levels and pulse source counts."""
+    if not (model['active_weapon'] or any(u.side == 'B' for u in model['units'])):
+        return []
+    a, b = (totals(model, side) for side in ('A', 'B'))
+    rows = []
+    for aid in sorted(set(a['aura_lv']) | set(b['aura_lv']) | set(a['sources']) | set(b['sources'])):
+        values = []
+        for label, t in (('I', a), ('II', b)):
+            n = sum(t['sources'].get(aid, {}).values())
+            values.append(f"{label} L{t['aura_lv'].get(aid, 0)} ×{n}")
+        rows.append(('Weapon set auras', AURA_NAMES.get(aid, str(aid)), ' / '.join(values), INFO))
+    return rows
+
+
 def summary_rows(model, side=None, bo=False, role=None):
     """The summary panel: [(section, label, text, status)] for one weapon side (only its active items count):
     caps (mana band, off-screen, regen, smite, aura damage, size, lines), every active aura with its level and
@@ -2819,6 +2922,7 @@ def summary_rows(model, side=None, bo=False, role=None):
                      + (': ' + ', '.join(f'{g} {d}'.strip() for g, d, _ in groups) if groups else
                         ' (passive levels only)'), status.get(f'aura_{aid}', (0, 0, INFO))[2] if n else INFO,
                      tuple((g, ', '.join(x)) for g, _, x in groups)))
+    rows.extend(aura_switch_rows(model))
     lvl = model['level']
     ct = category_totals(model, side)
     for cat, items in CATEGORIES:
@@ -2923,7 +3027,10 @@ FIELDS = (
                 ('nv_ias', 'NV IAS', 'int', (-300, 1000)), ('nv_frw', 'NV FRW', 'int', (-300, 1000)))),
     ('NV / switch', (('dopplezon', 'Dopplezon', 'bool', None), ('just_hit', 'Just Hit', 'bool', None),
                      ('holy_shield', 'Holy Shield', 'bool', None), ('switch', 'Weapon switch', 'choice', SWITCHES),
-                     ('mana_b', 'Side B mana (with BO)', 'int', (0, 16777215)))),
+                     ('mana_b', 'Side B mana (with BO)', 'int', (0, 16777215)))
+     + tuple(field for aid, role in SWITCH_AURAS for field in (
+         (role + '_shield_sources', f'{AURA_NAMES[aid]} sources on shield I', 'int', (0, JEWELS)),
+         (role + '_level_b', f'{AURA_NAMES[aid]} level on set II', 'int', (0, UNCAPPED))))),
 )
 FIELD_KEYS = tuple(f[0] for _, fs in FIELDS for f in fs)
 FIELD_KIND = {f[0]: f[2] for _, fs in FIELDS for f in fs}
@@ -2995,6 +3102,11 @@ HINTS = dict(tk='hard TK points 0-99 (default 31; 31: band 524288, 30: funky 104
                               '(3-6 at 1, 57-60 at 20) adds to the shield range before the Smite multiplier',
              replenish='replenish life 33 bulk lines', switch='balance: side B copy of the shield with its own mana',
              mana_b='side B mana (weapon switch)')
+for _aid, _role in SWITCH_AURAS:
+    HINTS[_role + '_shield_sources'] = (
+        'Sources assigned to the set I shield jewels and removed on set II. Leave blank for the preset arrangement.')
+    HINTS[_role + '_level_b'] = (
+        'Total aura level on set II. 0 uses the remaining item levels. A custom level needs a shared source.')
 _BOOL_KEYS = tuple(k for k, kind in FIELD_KIND.items() if kind == 'bool')
 
 
@@ -3020,7 +3132,10 @@ def prefill(preset='mock_high', **over):
     for k in FIELD_KEYS:
         v = solved[k] if k in solved else o.get(k)
         kind = FIELD_KIND[k]
-        out[k] = bool(v) if kind == 'bool' else str(v) if kind == 'choice' else int(v or 0)
+        if k.endswith('_shield_sources') and v is None:
+            out[k] = ''
+        else:
+            out[k] = bool(v) if kind == 'bool' else str(v) if kind == 'choice' else int(v or 0)
     return out
 
 

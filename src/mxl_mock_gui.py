@@ -270,7 +270,7 @@ def _int(s, what):
         raise M.PlanError(T('mock.err.number', '{what}: a whole number', what=what))
 
 
-SECTION_ORDER = ('Defense targets', 'Checks', 'Caps', 'Auras', 'Defenses', 'Speeds', 'Damage', 'Life / mana', 'Skills / states',
+SECTION_ORDER = ('Defense targets', 'Checks', 'Caps', 'Auras', 'Weapon set auras', 'Defenses', 'Speeds', 'Damage', 'Life / mana', 'Skills / states',
                  'Clone profile')
 SIDE_LABEL = {'A': 'A (weapon I)', 'B': 'B (weapon II)'}
 
@@ -690,6 +690,8 @@ class MockPage:
         if errs:
             return None
         self.over = over
+        if P['aura_switch']:
+            _mlog(M.AURA_SWITCH_RULE)
         if over:                    # the solved fields follow the edits (Meditation / Oak after a mana change ...)
             try:
                 self._fill(M.prefill(self.key(), **over), [k for k in self.ov if k not in self.touched])

@@ -364,4 +364,30 @@ def absorb_on_every_list_with_a_switch_does_not_crash():
     sid_l = next(e[4] for e in M.ELEMENTS if e[0] == name)
     T.check(any(sid == sid_l for s in copies for sid, _p, _v in s.lines), 'the copies carry the absorb too')
 
+
+@T.test
+def mock_aura_switch_fields_show_both_weapon_sets():
+    if not AVAILABLE:
+        T.skip('no 1.14d game data or sample character')
+    import mxl_mock_gui as MG
+    T.chartab()
+    MG.set_mode(True)
+    T.pump(5)
+    try:
+        page = MG._state['page']
+        page.reset_fields()
+        page.ov['mana_b'].set('1211974')
+        page.ov['hf_shield_sources'].set('2')
+        page.ov['hf_level_b'].set('3101')
+        T.check(page.check() is not None, page.status.cget('text'))
+        for side in ('A', 'B'):
+            page.summary.side_btn[side].invoke()
+            rows = page.summary.rows()
+            T.check(any(r[:3] == ('Weapon set auras', 'Holy Freeze',
+                                  'I L3100 ×7 / II L3101 ×5') for r in rows),
+                    'the comparison remains visible on either selected side')
+    finally:
+        page.reset_fields()
+        MG.set_mode(False)
+
 T.main(globals())
