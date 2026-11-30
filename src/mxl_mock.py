@@ -1869,7 +1869,7 @@ AURA_SWITCH_RULE = ("For competing auras of the same skill, the highest level wi
                     "Mock item aura lines supply the equipped level, and source counts track the items that pulse.")
 
 
-def _aura_roles(o, jewels, counts):
+def _aura_roles(o, jewels, counts, reserve=0):
     """Reserve the requested shield jewels before placing any of the shared sources."""
     shield = [u for u in jewels if u.parent.name == 'shield']
     shared = [u for u in jewels if u.side is None]
@@ -1894,7 +1894,11 @@ def _aura_roles(o, jewels, counts):
 
     for aid, role in sorted(SWITCH_AURAS[:-1], key=lambda aura: aura[0] not in custom):
         shield_count, _ = custom.get(aid, (0, 0))
-        candidates = shared if aid in custom else jewels
+        if aid in custom:
+            candidates = shared
+        else:
+            # Keep room for passive Meditation on the switch without moving explicitly assigned sources.
+            candidates = [u for u in jewels if u not in shield[:reserve]] + shield[:reserve]
         pool = [u for u in candidates if u.role == 'cover']
         n = counts[role] - shield_count
         if n > len(pool):
@@ -2026,6 +2030,61 @@ def plan(preset='mock_high', name='Mock', **over):
     units += charms[:n_norm] + ith_charms + stash_ith + charms[n_norm:]
     ith_units = [u for u in units if u.ith]
     U = {u.name: u for u in units}
+    lists = [s for u in units if not u.ith for s in u.slots]
+    nl = len(lists)
+    # ---- mana
+    mana = solve_mana(o['mana'], o['exact'], nl, extra_pct=o['bo_pct'])
+    if mana is None:
+        why = []
+        if not o['exact'] and o.get('best_mana') and o['mana'] == o['best_mana']:
+            why.append('the overheal-safe mana for your absorb values: lower the absorb')
+        raise PlanError(f"mana {o['mana']} cannot be hit {'exactly ' if o['exact'] else ''}on {nl} lists"
+                        + (f" ({'; '.join(why)})" if why else ''),
+                        key='mana')
+    # the bulk lines (mana, life, str/lvl, damage: totals fixed by the targets) go on the charms first, then the
+    # jewels, then the gear, like the clones (user: "build the bulk from mana% balanced with +223 mana lines" and
+    # "you're not adding bulk stats to jewels/charms"); a weapon switch keeps the mana on the shield and its jewels
+    # first (side B re-tunes the shield copy)
+    pref = sorted(lists, key=lambda s: {'charm': 0, 'jewel': 1}.get(s.unit.kind, 2))
+    order = pref if not o['switch'] else sorted(
+        lists, key=lambda s: (s.unit.name.rstrip("'") != 'shield'
+                              and (s.unit.parent is None or s.unit.parent.name.rstrip("'") != 'shield'),
+                              s.unit.kind == 'charm'))      # the shield and its jewels first
+    for s, v in zip(order, split(mana['flat'], 223)):
+        s.add(9, v)
+    for s, v in zip(order, split(mana['pct'], 53)):
+        s.add(77, v)
+    # ---- regen: Warmth 99, one Meditation source, and a regen% remainder
+    warmth = 99 if o['cls'] == 1 else 0
+    # against the mana the mock fights with (BO'd): the highest mana has the lowest roll-over cap, so the regen
+    # stays under the cap before BO is cast too
+    rg = solve_regen(mana['mana'], warmth)
+    if o['med'] is not None or o['regen'] is not None:     # the user's Meditation level / regen% line
+        room = max(0, rg['cap'] - warmth_pct(warmth))
+        if o['med'] is not None:
+            med = max(0, int(o['med']))
+        elif o['regen'] is None:
+            med = rg['med']
+        else:                                  # a typed regen line: Meditation fills the rest of the room
+            med = max(0, (room - int(o['regen']) - 275) // 25)
+            while med and meditation_pct(med) > room - int(o['regen']):
+                med -= 1
+        if o['regen'] is not None:
+            pct = max(0, min(255, int(o['regen'])))
+        else:                                  # a typed Meditation: the regen line tops up to the roll-over cap
+            pct = max(0, min(255, room - (meditation_pct(med) if med else 0)))
+        rg = dict(rg, med=med, pct=pct, total=warmth_pct(warmth) + (meditation_pct(med) if med else 0) + pct)
+        if rg['total'] > rg['cap']:
+            raise PlanError(f"regen {rg['total']}% is over the roll-over cap {rg['cap']}% (mana would wrap to 0)",
+                            key='med' if o['med'] is not None else 'regen')
+    shield = U['shield']
+    switch_mana = regen_b = None
+    shared_med = rg['med']
+    if o['switch']:
+        shield_lists = [s for s in lists if s.unit is shield or s.unit.parent is shield]
+        switch_mana = _solve_switch_mana(o, mana, shield_lists)
+        regen_b = solve_regen(switch_mana[2], warmth)
+        shared_med = min(shared_med, regen_b['med'])
     # ---- aura roles: Holy Freeze sources on the shield's jewels (then charms), one Meditation, one Thorns,
     # one Barbs source; every other gear item / jewel is an Oak Sage "cover" (stacking: one aura)
     H = max(0, int(o['hf_sources'])) if o['hf_level'] else 0
@@ -2034,16 +2093,25 @@ def plan(preset='mock_high', name='Mock', **over):
                  for u in units if u.kind == 'jewel' and u.parent.name == r and not u.ith]
     HS = max(1, int(o['hsk_sources'] or 0)) if o['hsk_level'] else 0
     HFI = max(1, int(o['hfire_sources'] or 0)) if o['hfire_level'] else 0
-    aura_switch = _aura_roles(o, hf_jewels, dict(hf=H, hsk=HS, hfire=HFI, prayer=nps))
+    reserve = 0
+    if regen_b:
+        extra = max(rg['med'], regen_b['med']) - shared_med
+        reserve = max(0, -(-extra // AURA_LINE_MAX) - len(shield.slots))
+        reserve = -(-reserve // 2)  # Two stat lists per jewel.
+    aura_switch = _aura_roles(o, hf_jewels, dict(hf=H, hsk=HS, hfire=HFI, prayer=nps), reserve)
+    if regen_b and shared_med == 0 and (rg['med'] or regen_b['med']):
+        # Keep one source available when only one set should have Meditation.
+        seed = next((u for u in hf_jewels if u.parent is shield and u.role == 'cover'), shield)
+        seed.role = 'switch_med'
     n_prayer_shield = aura_switch.get(PRAYER, (0, 0))[0]
     for c in charms[:n_prayer_shield]:
         c.role = 'cover'
     # ---- Thorns first, Barbs only if still needed (user): against the flat DR the plan writes (one line per list)
     # and the target ES% of the form; a user's Thorns / Barbs stay as typed (the analyzer warns)
     es = Fraction(o['es'], 100)
-    n_all = sum(len(u.slots) for u in units if not u.ith)
+    n_all = nl
     th_cap = AURA_LINE_MAX * sum(len(u.slots) for u in units if u.kind != 'charm' and not u.ith
-                                 and u.role not in ('hsk', 'hfire'))   # a higher aura's source cannot host Thorns
+                                 and u.role not in ('hsk', 'hfire', 'switch_med'))  # Preserve reserved aura sources.
     dr_per = max(0, min(63, int(o['dr'])))
     # DR (user, 2026-11-24): every list carries the per-list value only at the full 63 (11221 DR); a lower total
     # target ('dr_total') puts lines on just the lists it needs
@@ -2067,58 +2135,11 @@ def plan(preset='mock_high', name='Mock', **over):
         U['boots'].role = 'thorns'
     if o['barbs']:
         U['belt'].role = 'barbs'
-    lists = [s for u in units if not u.ith for s in u.slots]
-    nl = len(lists)
     if o.get('role') != 'funky':        # Ith items vanish: no levels, one Prayer line each keeps their source
         for u in ith_units:
             u.slots[0].add(151, AURA_LINE_MAX, PRAYER)
     by_role = lambda *roles: [s for s in lists if s.unit.role in roles]
     cover_units = [u for u in units if u.role == 'cover']
-    # ---- mana
-    mana = solve_mana(o['mana'], o['exact'], nl, extra_pct=o['bo_pct'])
-    if mana is None:
-        why = []
-        if not o['exact'] and o.get('best_mana') and o['mana'] == o['best_mana']:
-            why.append('the overheal-safe mana for your absorb values: lower the absorb')
-        raise PlanError(f"mana {o['mana']} cannot be hit {'exactly ' if o['exact'] else ''}on {nl} lists"
-                        + (f" ({'; '.join(why)})" if why else ''),
-                        key='mana')
-    # the bulk lines (mana, life, str/lvl, damage: totals fixed by the targets) go on the charms first, then the
-    # jewels, then the gear, like the clones (user: "build the bulk from mana% balanced with +223 mana lines" and
-    # "you're not adding bulk stats to jewels/charms"); a weapon switch keeps the mana on the shield and its jewels
-    # first (side B re-tunes the shield copy)
-    pref = sorted(lists, key=lambda s: {'charm': 0, 'jewel': 1}.get(s.unit.kind, 2))
-    order = pref if not o['switch'] else sorted(
-        lists, key=lambda s: (s.unit.name.rstrip("'") != 'shield'
-                              and (s.unit.parent is None or s.unit.parent.name.rstrip("'") != 'shield'),
-                              s.unit.kind == 'charm'))      # the shield and its jewels first
-    for s, v in zip(order, split(mana['flat'], 223)):
-        s.add(9, v)
-    for s, v in zip(order, split(mana['pct'], 53)):
-        s.add(77, v)
-    # ---- regen: Warmth 99 + ONE Meditation source + one regen% remainder line
-    warmth = 99 if o['cls'] == 1 else 0
-    # against the mana the mock fights with (BO'd): the highest mana has the lowest roll-over cap, so the regen
-    # stays under the cap before BO is cast too
-    rg = solve_regen(mana['mana'], warmth)
-    if o['med'] is not None or o['regen'] is not None:     # the user's Meditation level / regen% line
-        room = max(0, rg['cap'] - warmth_pct(warmth))
-        if o['med'] is not None:
-            med = max(0, int(o['med']))
-        elif o['regen'] is None:
-            med = rg['med']
-        else:                                  # a typed regen line: Meditation fills the rest of the room
-            med = max(0, (room - int(o['regen']) - 275) // 25)
-            while med and meditation_pct(med) > room - int(o['regen']):
-                med -= 1
-        if o['regen'] is not None:
-            pct = max(0, min(255, int(o['regen'])))
-        else:                                  # a typed Meditation: the regen line tops up to the roll-over cap
-            pct = max(0, min(255, room - (meditation_pct(med) if med else 0)))
-        rg = dict(rg, med=med, pct=pct, total=warmth_pct(warmth) + (meditation_pct(med) if med else 0) + pct)
-        if rg['total'] > rg['cap']:
-            raise PlanError(f"regen {rg['total']}% is over the roll-over cap {rg['cap']}% (mana would wrap to 0)",
-                            key='med' if o['med'] is not None else 'regen')
     # ---- life: +479 lines + Oak Sage on the cover units
     oak_lists = by_role('cover')
     oak_lo, oak_hi = len(cover_units), len(oak_lists) * AURA_LINE_MAX
@@ -2163,8 +2184,8 @@ def plan(preset='mock_high', name='Mock', **over):
     plan_auras = [(OAK, life['oak'], 'cover', ('cover',))] if life['oak'] else []
     if o['barbs']:
         plan_auras.append((BARBS, int(o['barbs']), 'barbs', ('barbs', 'cover')))
-    if rg['med']:
-        plan_auras.append((MEDITATION, rg['med'], 'med', ('med', 'barbs', 'cover')))
+    if shared_med:
+        plan_auras.append((MEDITATION, shared_med, 'med', ('med', 'barbs', 'cover')))
     hf_mast = 0
     if H:
         plan_auras.append((HOLY_FREEZE, int(o['hf_level']), 'hf', ('hf', 'med', 'barbs', 'cover')))
@@ -2193,6 +2214,8 @@ def plan(preset='mock_high', name='Mock', **over):
         first = [u.slots[0] for u in seeds]
         pool = [s for s in lists if s.unit.role in allowed and s not in first and s.room() > 0
                 and (s.unit.kind != 'charm' or s.unit.role == src_role)]
+        if aid == MEDITATION and regen_b:
+            pool = [s for s in pool if s.unit.side is None and not s.unit.stash]
         pool.sort(key=lambda s: (s.unit.role != src_role, len(s.lines)))
         _place_aura(aid, total, first, pool, aura_switch.get(aid, (0, 0))[1])
     # A unit's highest aura id supplies its source. Put passive Prayer levels
@@ -2231,8 +2254,8 @@ def plan(preset='mock_high', name='Mock', **over):
     dtm_info = dict(need=need, hpj=dtm_ceiling(mana['mana'], dr_est, 0, o['tk']), lpj=ceil,
                     drain_s=drain_s, regen_s=regen_s, prayer_level=pr_lv, prayer_sources=nps_all, thorns_return=th_ret,
                     thorns_dtm=thorns_dtm(th_ret, es, o['tk']) if th_ret is not None else None)
-    # ---- regen % remainder (user: the leftover regen goes on the SHIELD, which a mana switch build carries to side B)
-    if rg['pct']:
+    # ---- regen % remainder on the shield (switch builds tune their two shields below)
+    if rg['pct'] and not regen_b:
         tgt = next((s for s in U['shield'].slots if s.ok(27)), None) or U['gloves'].slots[1]
         tgt.add(27, rg['pct'])
     # ---- smite: non-class Smite 63 on the shield + str/lvl + damage lines
@@ -2332,8 +2355,16 @@ def plan(preset='mock_high', name='Mock', **over):
                             'an Ith weapon or a dex-bug weapon with unmet requirements', key='weapon')
     P = dict(o=o, units=units, lists=lists, U=U, mana=mana, regen=rg, life=life, smite=sm, stun=stun,
              hf_mastery=hf_mast, expect_sources=expect_src, name=name, rng_seed=rng.getrandbits(64),
-             dmg_target=dmg_target, pvm=pvm, balance=dtm_info, aura_switch=aura_switch)
-    _switch(P)
+             dmg_target=dmg_target, pvm=pvm, balance=dtm_info, aura_switch=aura_switch, side_b=None)
+    if regen_b:
+        copies = _switch(P, switch_mana)
+        original = [u for u in units if u is shield or u.parent is shield]
+        for gear, regen in ((original, rg), (copies, regen_b)):
+            _switch_regen(gear, regen, shared_med, warmth,
+                          manual=gear is original and (o['med'] is not None or o['regen'] is not None))
+        P['side_b']['regen'] = regen_b
+        if rg['med']:
+            expect_src[MEDITATION] = 1
     _fill_absorb(P)
     over_cap = [f'{s.unit.name}#{s.idx}' for u in P['units'] for s in u.slots if s.count() > LINE_CAP]
     if over_cap:
@@ -2381,29 +2412,10 @@ def _switch_auras(P, copies):
             s.add(151, value, aid)
 
 
-def _switch(P):
-    """Weapon switch side B: a copy of the shield and its jewels in the second weapon pair (body 12)."""
-    o = P['o']
-    P['side_b'] = None
-    if not o['switch']:
-        return
-    sh = P['U']['shield']
-    group = [sh] + [u for u in P['units'] if u.parent is sh]
-    copy = PUnit('gear', "shield'", 6, sh.role, 12, sh.code, sh.set_id, side='B')
-    copy.socketed = sh.socketed
-    copies = [copy]
-    for u in group[1:]:
-        copies.append(PUnit('jewel', u.name + "'", 2, u.role, parent=copy, side='B'))
-    for u, c in zip(group, copies):
-        for s, cs in zip(u.slots, c.slots):
-            cs.lines = list(s.lines)
-    cl = [s for u in copies for s in u.slots]
-    # side B: other +mana / mana% on the copy (its 20 lists) so floor(mana B) == mana_b; no stun lines
-    for s in cl:
-        s.lines = [x for x in s.lines if not (x[0] in (195, 198) and x[1] >> 6 == STUN)]
+def _solve_switch_mana(o, m, cl):
+    """Resolve the mana lines for the copied shield and its jewels."""
     Fs = sum(v for s in cl for a, p, v in s.lines if a == 9)
     Ps = sum(v for s in cl for a, p, v in s.lines if a == 77)
-    m = P['mana']
     X0 = m['base_raw'] + 256 * (m['flat'] - Fs + SET_BONUS)
     P0 = m['pct'] - Ps
     tgt = Fraction(o['mana_b'])
@@ -2426,7 +2438,26 @@ def _switch(P):
             best = (key, Fb, Pb, mb)
     if best is None:
         raise PlanError(f"side B mana {o['mana_b']} cannot be hit on the switch shield", key='mana_b')
-    _, Fb, Pb, mb = best
+    return best[1:]
+
+
+def _switch(P, switch_mana):
+    """Weapon switch side B: a copy of the shield and its jewels in the second weapon pair (body 12)."""
+    sh = P['U']['shield']
+    group = [sh] + [u for u in P['units'] if u.parent is sh]
+    copy = PUnit('gear', "shield'", 6, sh.role, 12, sh.code, sh.set_id, side='B')
+    copy.socketed = sh.socketed
+    copies = [copy]
+    for u in group[1:]:
+        copies.append(PUnit('jewel', u.name + "'", 2, u.role, parent=copy, side='B'))
+    for u, c in zip(group, copies):
+        for s, cs in zip(u.slots, c.slots):
+            cs.lines = list(s.lines)
+    cl = [s for u in copies for s in u.slots]
+    # side B: other +mana / mana% on the copy (its 20 lists) so floor(mana B) == mana_b; no stun lines
+    for s in cl:
+        s.lines = [x for x in s.lines if not (x[0] in (195, 198) and x[1] >> 6 == STUN)]
+    Fb, Pb, mb = switch_mana
     for s in cl:
         s.lines = [x for x in s.lines if x[0] not in (9, 77)]
     for s, v in zip(cl, split(Fb, 223)):
@@ -2438,6 +2469,32 @@ def _switch(P):
     P['side_a_mana'] = P['mana']['mana']
     P['units'] += copies
     _switch_auras(P, copies)
+    return copies
+
+
+def _switch_regen(gear, regen, shared_med, warmth, *, manual):
+    """Fit one set's remaining Meditation levels and regen into its shield group."""
+    slots = [s for u in gear for s in u.slots]
+    sources = {u: Unit(u.kind, u.name, [s.lines for s in u.slots]).source() for u in gear}
+    passive = [s for s in slots if (sources[s.unit] or 0) > MEDITATION and s.ok(151, MEDITATION)]
+    if shared_med == 0:
+        # An unused jewel or the shield's own magic list can supply the pulse on this side.
+        seed = next((s for s in slots if sources[s.unit] is None and s.idx == 0 and s.ok(151, MEDITATION)), None)
+        passive = ([s for s in seed.unit.slots if s.ok(151, MEDITATION)] + passive) if seed else []
+    med = min(regen['med'], shared_med + len(passive) * AURA_LINE_MAX)
+    if manual and med != regen['med']:
+        raise PlanError(f'Meditation needs more room on weapon set I for level {regen["med"]}', key='med')
+    for s, value in zip(passive, split(med - shared_med, AURA_LINE_MAX)):
+        s.add(151, value, MEDITATION)
+    # If lower-ID aura sources occupy the shield's jewels, make up the difference with regen lines.
+    pct = regen['total'] - warmth_pct(warmth) - meditation_pct(med)
+    free = [s for s in slots if s.ok(27)]
+    max_pct = line_max(27)
+    if pct > max_pct * len(free):
+        raise PlanError('Too few shield lists for the switch mana regen target', key='mana_b')
+    for s, value in zip(free, split(pct, max_pct)):
+        s.add(27, value)
+    regen.update(med=med, pct=min(pct, max_pct))
 
 
 def absorb_plan(o, nl):
@@ -2722,7 +2779,9 @@ def summary(P, raw=None):
     if o['best_mana'] is not None:
         out.append(f"overheal-safe mana {o['best_mana']}")
     if P.get('side_b'):
-        out.append(f"side B mana {_num(P['side_b']['mana'])}")
+        b = P['side_b']
+        out.append(f"side B mana {_num(b['mana'])}, regen {b['regen']['total']}% / cap {b['regen']['cap']}%"
+                   f" (Meditation {b['regen']['med']})")
         out.extend(f'{name}: {text}' for _, name, text, _ in aura_switch_rows(model_from_plan(P, raw)))
     if raw is not None:
         out.append(f'{len(raw)} bytes')

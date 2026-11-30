@@ -390,4 +390,55 @@ def mock_aura_switch_fields_show_both_weapon_sets():
         page.reset_fields()
         MG.set_mode(False)
 
+@T.test
+def mock_switch_tunes_regen_for_each_saved_weapon_set():
+    if not AVAILABLE:
+        T.skip('no 1.14d game data or sample character')
+    import mxl_char
+    import mxl_mock as M
+    import mxl_mock_gui as MG
+
+    T.chartab()
+    MG.set_mode(True)
+    T.pump(5)
+    page = MG._state['page']
+    try:
+        page.preset.set(M.PRESETS['mock_high']['label'])
+        page.reset_fields()
+        page.ov['mana'].set('1572863')
+        page.ov['mana_b'].set('1211974')
+        result = page.check()
+        T.check(result is not None, page.status.cget('text'))
+        raw, _ = result
+        path = SAVES / 'SwitchRegen.d2s'
+        path.write_bytes(raw)
+        page._character = lambda: (str(path), mxl_char.Character(str(path), page.app.data))
+        page.analyze()
+        for side, mana, cap, meditation in (('A', 1572863, 15900, 576), ('B', 1211974, 20664, 767)):
+            for panel in (page.summary, page.ana):
+                panel.side_btn[side].invoke()
+                rows = panel.rows()
+                T.check(any(label == 'Mana regen' and f'{cap}% of cap {cap}%' in text
+                            and f'Meditation lvl {meditation}, 1 source(s)' in text
+                            for _, label, text, *_ in rows), f'{side} shows its tuned regen')
+                values = M.analyze(panel.model, side, bo=True)['values']
+                T.eq(int(values['mana']), mana, f'{side} keeps its mana target')
+                T.eq(values['meditation'], meditation, f'{side} encodes its own Meditation')
+                T.eq(values['regen'], cap, f'{side} reaches its own regen cap')
+        a, b = (M.analyze(page.ana.model, side, bo=True)['values'] for side in ('A', 'B'))
+        T.eq(a['life'], b['life'], 'switch keeps the shared life target')
+        oak_a, oak_b = (M.totals(page.ana.model, side)['aura_lv'][M.OAK] for side in ('A', 'B'))
+        T.eq(oak_a, oak_b, 'Oak Sage follows life on both sets')
+        overrides = dict(mana=1572863, mana_b=1211974, switch='balance')
+        no_med_a = M.model_from_plan(M.plan('mock_high', med=0, **overrides))
+        a, b = (M.analyze(no_med_a, side, bo=True)['values'] for side in ('A', 'B'))
+        T.eq(a['meditation'], 0, 'an explicit zero on set I stays off')
+        T.check(b['meditation'] > 0, 'set II has its own source when set I disables it')
+        T.eq(b['regen'], b['regen_cap'], 'set II reaches its cap with separate Meditation and regen lines')
+    finally:
+        del page._character
+        page.reset_fields()
+        MG.set_mode(False)
+
+
 T.main(globals())
