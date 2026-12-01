@@ -842,6 +842,33 @@ def aura_switch_round_trips_both_weapon_sets():
 
 
 @T.test
+def no_meditation_on_weapon_or_shield_uses_regen_lines():
+    E = engine()
+    M = E.M
+
+    def med_on_switch(plan):
+        return [(u.name, v) for u in plan['units'] if u.side or u.name.rstrip("'") == 'shield' or u.parent is not None
+                and u.parent.name.rstrip("'") == 'shield'
+                for s in u.slots for a, p, v in s.lines if a == 151 and p == M.MEDITATION]
+
+    T.eq(M.prefill('balance_switch')['no_med_weapon'], False, 'off by default')
+    base = M.plan('balance_switch')
+    T.eq(M.plan('balance_switch', no_med_weapon=False)['regen'], base['regen'], 'default output unchanged')
+    P = M.plan('balance_switch', no_med_weapon=True)
+    T.eq(med_on_switch(P), [], 'no Meditation line on the shield or its copy')
+    for r in (P['regen'], P['side_b']['regen']):
+        T.eq(r['med'], P['regen']['med'], 'both sets keep only the shared Meditation')
+    regen = sum(v for u in P['units'] if u.side == 'B' or u.name.rstrip("'") == 'shield' or u.parent is not None
+                and u.parent.name.rstrip("'") == 'shield' for s in u.slots for a, p, v in s.lines if a == 27)
+    T.check(regen > 0, 'mana regen % lines carry the rest on the shield sets')
+    raw, plan = M.generate('balance_switch', 'NoMed', no_med_weapon=True)
+    model = M.model_from_plan(plan, raw)
+    T.eq(M.totals(model, 'A')['aura_lv'].get(M.MEDITATION, 0), P['regen']['med'], 'set I Meditation level')
+    saved = M.edited({'no_med_weapon': True}, M.prefill('balance_switch'))
+    T.eq(saved, {'no_med_weapon': True}, 'the checkbox is an edit field')
+
+
+@T.test
 def plan_model_matches_the_written_save():
     """The summary panel of the generator (model_from_plan, no file) shows what the analyzer reads from the
     written save, on both weapon sides: same checks, same summary rows; an inactive switch counts nothing."""

@@ -1915,6 +1915,7 @@ def options(preset='mock_high', **over):
         o['weapon'] = False
     o.setdefault('switch', None)
     o['smite_max'] = bool(o.get('smite_max', False))
+    o['no_med_weapon'] = bool(o.get('no_med_weapon', False))
     o['holy_shield_cast'] = max(0, min(99, int(o.get('holy_shield_cast') or 0)))
     o['shield'] = shield_code(o.get('shield')) if o.get('shield') else SHIELD_DEFAULT
     if o['shield'] != SHIELD_DEFAULT and o['shield'] not in {c for c, _a, _b in shield_bases(int(o['cls']))}:
@@ -2211,6 +2212,11 @@ def plan(preset='mock_high', name='Mock', **over):
         switch_mana = _solve_switch_mana(o, mana, shield_lists)
         regen_b = solve_regen(switch_mana[2], warmth)
         shared_med = min(shared_med, regen_b['med'])
+        if o['no_med_weapon']:
+            # no Meditation on the weapon / shield of either set: only the shared source stays, each side makes up
+            # the rest of its roll-over cap with mana regen % lines
+            for r in (rg, regen_b):
+                r.update(med=shared_med, pct=r['total'] - warmth_pct(warmth) - (meditation_pct(shared_med) if shared_med else 0))
     # ---- aura roles: Holy Freeze sources on the shield's jewels (then charms), one Meditation, one Thorns,
     # one Barbs source; every other gear item / jewel is an Oak Sage "cover" (stacking: one aura)
     H = max(0, int(o['hf_sources'])) if o['hf_level'] else 0
@@ -2488,7 +2494,8 @@ def plan(preset='mock_high', name='Mock', **over):
         original = [u for u in units if u is shield or u.parent is shield]
         for gear, regen in ((original, rg), (copies, regen_b)):
             _switch_regen(gear, regen, shared_med, warmth,
-                          manual=gear is original and (o['med'] is not None or o['regen'] is not None))
+                          manual=gear is original and (o['med'] is not None or o['regen'] is not None),
+                          no_med=o['no_med_weapon'])
         _switch_resistances(P, original, copies, switch_res)
         P['side_b']['regen'] = regen_b
         if rg['med']:
@@ -2660,12 +2667,14 @@ def _switch_resistances(P, original, copies, targets):
             slot.add(cap, cap_bonus)
 
 
-def _switch_regen(gear, regen, shared_med, warmth, *, manual):
+def _switch_regen(gear, regen, shared_med, warmth, *, manual, no_med=False):
     """Fit one set's remaining Meditation levels and regen into its shield group."""
     slots = [s for u in gear for s in u.slots]
     sources = {u: Unit(u.kind, u.name, [s.lines for s in u.slots]).source() for u in gear}
     passive = [s for s in slots if (sources[s.unit] or 0) > MEDITATION and s.ok(151, MEDITATION)]
-    if shared_med == 0:
+    if no_med:
+        passive = []
+    elif shared_med == 0:
         # An unused jewel or the shield's own magic list can supply the pulse on this side.
         seed = next((s for s in slots if sources[s.unit] is None and s.idx == 0 and s.ok(151, MEDITATION)), None)
         passive = ([s for s in seed.unit.slots if s.ok(151, MEDITATION)] + passive) if seed else []
@@ -3235,7 +3244,8 @@ FIELDS = (
                    ('enemy_aura', 'Enemy aura', 'choice', ('preset',) + tuple(ENEMY_AURA_MANA)))),
     ('Life / regen', (('life', 'Life (with BO)', 'int', (1, ROLL - 1)), ('med', 'Meditation level', 'int', (0, UNCAPPED)),
                       ('regen', 'Mana regen % per line', 'int', (0, 255)),
-                      ('replenish', 'Replenish life (bulk lines)', 'bool', None))),
+                      ('replenish', 'Replenish life (bulk lines)', 'bool', None),
+                      ('no_med_weapon', 'No Meditation on weapon/shield', 'bool', None))),
     ('Auras', (('prayer', 'Prayer level', 'int', (0, UNCAPPED)),
                ('prayer_sources', 'Prayer sources', 'int', (0, CHARM_COUNT)),
                ('ith_inv', 'Ith charms (inventory)', 'int', (0, CHARM_COUNT)),
@@ -3366,6 +3376,7 @@ HINTS = dict(tk='hard TK points 0-99 (default 31; 31: band 524288, 30: funky 104
              ias='increased attack speed', frw='faster run / walk', fhr='faster hit recovery (clones -36)',
              fcr='faster cast rate', nv_ias='non-visible attack rate (stat 68, 97 per line)',
              nv_frw='non-visible velocity (stat 67, 97 per line)', dopplezon='NV state Dopplezon on a charm',
+             no_med_weapon='weapon switch: no Meditation aura on the weapon or shield of either set; the mana regen % lines make up the roll-over cap instead (needs more lists)',
              just_hit='NV state Just Hit on a charm', holy_shield='NV state Holy Shield on a charm (no smite damage)',
              holy_shield_cast='optional (default 0 = off): Holy Shield skill level on the shield (oskill), cast before the duel: its damage '
                               '(3-6 at 1, 57-60 at 20) adds to the shield range before the Smite multiplier',
