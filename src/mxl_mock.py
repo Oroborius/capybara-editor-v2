@@ -1075,7 +1075,7 @@ def _solve_thorns_damage(target, max_lines, dr, dr_pct, es):
     return best[1] if best else None
 
 
-def solve_aura_dmg(sid, target, max_lines=200, *, dr=0, dr_pct=0, es=ES_ABSORB):
+def solve_aura_dmg(sid, target, max_lines=200, *, dr=0, dr_pct=0, es=ES_ABSORB, mast_lines=None):
     """The cheapest (fewest bits) aura level + mastery % whose MAX damage per source stays at or under the target
     and is closest to it: for every line count k (levels <= 31 k) the highest level the target allows, the mastery
     that tops it up (lines of at most 461). Thorns instead solves its reflected damage with the target defenses.
@@ -1096,7 +1096,7 @@ def solve_aura_dmg(sid, target, max_lines=200, *, dr=0, dr_pct=0, es=ES_ABSORB):
         if not base:
             continue
         tolerance = target // 1000
-        max_mast = min(mline * max_lines, ((target + 1) * 100 - 1) // base - 100)
+        max_mast = min(mline * (mast_lines or max_lines), ((target + 1) * 100 - 1) // base - 100)
         min_mast = max(0, -(-((target - tolerance) * 100) // base) - 100)
         # Within the tolerance, buy only as many lines as needed and use their spare capacity.
         mast = min(max_mast, -(-min_mast // mline) * mline)
@@ -1134,15 +1134,18 @@ def totals(model, side=None):
         if u.kind != 'set':
             nlists += len(u.lists)
             longest = max([longest] + [len(L) for L in u.lists])
+        item_aura = {}
         for sid, p, v in u.lines():
             T[sid] = T.get(sid, 0) + v
             N[sid] = N.get(sid, 0) + 1
             if sid == 151:
-                aura_lv[p] = aura_lv.get(p, 0) + v
+                item_aura[p] = max(item_aura.get(p, v), v)     # game: several lines of one aura on ONE item do not add
             elif sid in (195, 198, 201) and p is not None:
                 ctc.append((sid, p >> 6, p & 63, v))
             elif sid in (97, 107) and p is not None:
                 nonclass[p] = nonclass.get(p, 0) + v
+        for p, v in item_aura.items():
+            aura_lv[p] = aura_lv.get(p, 0) + v
         s = u.source()
         if s is not None:
             sources.setdefault(s, {}).setdefault(u.kind, 0)
@@ -1150,6 +1153,14 @@ def totals(model, side=None):
             names.setdefault(s, []).append(u.name)
     return dict(units=active, side=side, T=T, N=N, complete_sets=complete, aura_lv=aura_lv, sources=sources, ctc=ctc, nonclass=nonclass,
                 lists=nlists, longest=longest, source_units=names)
+
+
+def thorns_free_max(t):
+    """The highest Thorns level that takes no source: one line of at most AURA_LINE_MAX per item whose source is
+    Thorns or a higher aura (Holy Freeze, Holy Shock, Meditation, Barbs, Oak Sage). On an item with a lower
+    source (Prayer, Holy Fire) a Thorns line would become the item's source and replace it."""
+    n = sum(1 for u in t['units'] if not u.ith and (u.source() or 0) >= THORNS)
+    return AURA_LINE_MAX * n, n
 
 
 # in game, before the duel (the clones' "how to use": shift-click the 1023 attributes into Energy, cast BO + ES)
@@ -1733,6 +1744,7 @@ BULK_REPLENISH = (74, 33)
 BULK_HOST_RES = ((230, 63), (231, 63), (232, 63))
 DELIRIUM_CHANCE = 127               # chance % of both Delirium lines (attack reset)
 AURA_LINE_MAX = 31
+AURA_SOLVE_ITEMS = 40               # items a damage-target solve may spread one aura over (one line per item)
 
 
 class PlanError(Exception):
@@ -1761,6 +1773,8 @@ class Slot:
         return LINE_CAP - self.count()
 
     def ok(self, sid, param=None):
+        if sid == 151 and any(sl.has(151, param) for sl in self.unit.slots):
+            return False                      # one line per aura on an item: more lines of it do not stack in game
         return self.room() > 0 and not self.has(sid, param)
 
     def add(self, sid, value, param=None):
@@ -2048,11 +2062,26 @@ def _aura_roles(o, jewels, counts, reserve=0):
     return custom
 
 
+def one_per_unit(slots, aid=None):
+    """The first slot of each unit, in order (an item carries one line per aura: more lines do not stack in game).
+    With aid, units that already hold a line of that aura are skipped."""
+    seen, out = set(), []
+    for s in slots:
+        if id(s.unit) in seen or (aid is not None and any(sl.has(151, aid) for sl in s.unit.slots)):
+            continue
+        seen.add(id(s.unit))
+        out.append(s)
+    return out
+
+
 def _place_aura(aid, total, seeds, pool, level_b=0):
-    """Fit an equipped aura into the stat lists while keeping one line per requested source."""
+    """Fit an equipped aura into the stat lists: ONE line per item (several lines of the same aura on one item do
+    not stack in game), at most AURA_LINE_MAX levels each; more levels need more items."""
     key = _AURA_KEY.get(aid, 'prayer')
     if total < len(seeds):
         raise PlanError(f'{AURA_NAMES[aid]}: {total} levels for {len(seeds)} sources', key=key)
+    seeds = one_per_unit(seeds)
+    pool = [s for s in one_per_unit(seeds + pool, aid)[len(seeds):]]
     targets = seeds + pool
     if level_b:
         shared = [s for s in targets if s.unit.side is None and not s.unit.stash]
@@ -2068,7 +2097,9 @@ def _place_aura(aid, total, seeds, pool, level_b=0):
             return
     n = max(len(seeds), -(-total // AURA_LINE_MAX))
     if len(targets) < n:
-        raise PlanError(f'{AURA_NAMES[aid]}: {total} levels need {n} lists, {len(targets)} free', key=key)
+        raise PlanError(f'{AURA_NAMES[aid]}: {total} levels need {n} items, {len(targets)} available; one line per '
+                        f'item holds at most {AURA_LINE_MAX} levels, so the most here is {AURA_LINE_MAX * len(targets)} '
+                        f'({AURA_LINE_MAX} x {len(targets)} sources)', key=key)
     for s, v in zip(targets, spread(total, n)):
         s.add(151, v, aid)
 
@@ -2102,7 +2133,7 @@ def plan(preset='mock_high', name='Mock', **over):
                                 ('hsk_level', HOLY_SHOCK, 'hsk_target', 'hsk_auto', 'hsk_mast_pct'),
                                 ('hf_level', HOLY_FREEZE, 'hf_target', 'hf_auto', 'hf_mast_pct')):
         if o[ak] and int(o[tk] or 0) > 0:
-            r = solve_aura_dmg(aid, int(o[tk]))
+            r = solve_aura_dmg(aid, int(o[tk]), AURA_SOLVE_ITEMS, mast_lines=AURA_SOLVE_ITEMS * 4)
             if r is None:
                 raise PlanError(f'{AURA_NAMES[aid]}: no level reaches a damage of {o[tk]} per source', key=tk)
             if aid == HOLY_FREEZE and not o['hf_sources']:
@@ -2275,7 +2306,7 @@ def plan(preset='mock_high', name='Mock', **over):
     # and the target ES% of the form; a user's Thorns / Barbs stay as typed (the analyzer warns)
     es = Fraction(o['es'], 100)
     n_all = nl
-    th_cap = AURA_LINE_MAX * sum(len(u.slots) for u in units if u.kind != 'charm' and not u.ith
+    th_cap = AURA_LINE_MAX * sum(1 for u in units if u.kind != 'charm' and not u.ith
                                  and u.role not in ('hsk', 'hfire', 'switch_med', 'prayer'))  # Preserve reserved aura sources.
     dr_per = max(0, min(63, int(o['dr'])))
     # DR (user, 2026-11-24): every list carries the per-list value only at the full 63 (11221 DR); a lower total
@@ -2289,8 +2320,9 @@ def plan(preset='mock_high', name='Mock', **over):
         result = solve_aura_dmg(THORNS, o['thorns_target'], th_cap // AURA_LINE_MAX,
                                 dr=dr_est, dr_pct=int(o['dr_pct']), es=es)
         if result is None:
-            raise PlanError(f"Thorns: no safe level returns up to {o['thorns_target']} per source",
-                            key='thorns_target')
+            raise PlanError(f"Thorns: no safe level returns up to {o['thorns_target']} per source "
+                            f"(at most {th_cap} levels: {AURA_LINE_MAX} per item x {th_cap // AURA_LINE_MAX} items, "
+                            f"one Thorns line counts per item)", key='thorns_target')
         o['thorns'] = result['level']
     elif o['thorns'] is None:
         o['thorns'] = max_thorns(th_cap, dr_est, int(o['dr_pct']), es)
@@ -2308,7 +2340,7 @@ def plan(preset='mock_high', name='Mock', **over):
     cover_units = [u for u in units if u.role == 'cover']
     # ---- life: +479 lines + Oak Sage on the cover units
     oak_lists = by_role('cover')
-    oak_lo, oak_hi = len(cover_units), len(oak_lists) * AURA_LINE_MAX
+    oak_lo, oak_hi = len(cover_units), len(one_per_unit(oak_lists)) * AURA_LINE_MAX
     oak_zero = False
     if o['oak'] is not None:
         if int(o['oak']) == 0:                 # 0 = no Oak Sage source at all
@@ -2340,10 +2372,24 @@ def plan(preset='mock_high', name='Mock', **over):
             lo_b, hi_b = (mid, hi_b) if pct_fp(mid + 256 * life['flat'], pc) <= lim else (lo_b, mid - 1)
         life_base = lo_b
         life['life'] = Fraction(pct_fp(life_base + 256 * life['flat'], pc), 256)
-    if life is not None:
-        life['base_raw'] = life_base
     if life is None:
-        raise PlanError(f"life {o['life']} cannot be reached", key='life')
+        # one Oak Sage line per item (several do not stack): Oak tops out at AURA_LINE_MAX x its sources
+        lo_t, hi_t = 1, int(o['life'])
+        while lo_t < hi_t:
+            mid = (lo_t + hi_t + 1) // 2
+            lo_t, hi_t = (mid, hi_t) if solve_life(mid, life_base, oak_lo, oak_hi, nl, extra_pct=o['bo_pct'],
+                                                  allow_zero=oak_zero, seeds=len(cover_units)) else (lo_t, mid - 1)
+        why = (f"Oak Sage holds at most {AURA_LINE_MAX} levels per item: {AURA_LINE_MAX} x {len(cover_units)} sources = "
+               f"{oak_hi}, so the most life here is about {lo_t}")
+        if 'life' in over:
+            raise PlanError(f"life {o['life']} cannot be reached ({why})", key='life')
+        o['life_note'] = f"life lowered from {o['life']} to {lo_t} ({why})"
+        o['life'] = lo_t
+        life = solve_life(o['life'], life_base, oak_lo, oak_hi, nl, extra_pct=o['bo_pct'], allow_zero=oak_zero,
+                          seeds=len(cover_units))
+        if life is None:
+            raise PlanError(f"life {o['life']} cannot be reached ({why})", key='life')
+    life['base_raw'] = life_base
     for s, v in zip(pref, split(life['flat'], 479)):
         s.add(7, v)
     # ---- aura levels
@@ -2383,6 +2429,22 @@ def plan(preset='mock_high', name='Mock', **over):
         if aid == MEDITATION and regen_b:
             pool = [s for s in pool if s.unit.side is None and not s.unit.stash]
         pool.sort(key=lambda s: (s.unit.role != src_role, len(s.lines)))
+        cap = AURA_LINE_MAX * len(one_per_unit(first + pool))
+        key = _AURA_KEY.get(aid)
+        if aid == MEDITATION and total > cap and over.get('med') is None and over.get('regen') is None and not regen_b:
+            extra = meditation_pct(total) - meditation_pct(cap)      # the lower Meditation: regen % lines make up
+            total = shared_med = cap
+            rg = dict(rg, med=cap, pct=rg['pct'] + extra)
+        if total > cap and key and aid not in (OAK, MEDITATION) and over.get(key) is None:
+            total = max(cap, len(first))            # a default / solved level: the most the items carry
+            o[key] = total
+            if aid == HOLY_FREEZE and o['hf_cap'] and HOLY_FREEZE not in o['aura_mast']:
+                base = Fraction(holy_freeze_dmg(total, True))
+                tgt = min(ROLL, int(o['hf_target']))
+                hf_mast = max(0, math.floor((Fraction(tgt) / base - 1) * 100))
+                while base * (100 + hf_mast) / 100 > tgt:
+                    hf_mast -= 1
+                o['hf_mast_pct'] = hf_mast
         _place_aura(aid, total, first, pool, aura_switch.get(aid, (0, 0))[1])
     # A unit's highest aura id supplies its source. Put passive Prayer levels
     # on units already carrying a higher aura to preserve the requested Prayer sources.
@@ -2390,7 +2452,7 @@ def plan(preset='mock_high', name='Mock', **over):
                     or any(sid == 151 and aid > PRAYER for s in u.slots for sid, aid, _ in s.lines)}
     seeds = [u.slots[0] for u in units if u.role == 'prayer']
     prayer_slots = [s for s in lists if s.unit in prayer_units and s not in seeds and s.ok(151, PRAYER)]
-    prayer_slots = seeds + prayer_slots
+    prayer_slots = one_per_unit(seeds + prayer_slots)
     pr_lv = 0
     if o.get('role') != 'funky':
         pr_lv = AURA_LINE_MAX * len(prayer_slots) if o['prayer'] is None else int(o['prayer'])
@@ -2422,8 +2484,10 @@ def plan(preset='mock_high', name='Mock', **over):
                     thorns_dtm=thorns_dtm(th_ret, es, o['tk']) if th_ret is not None else None)
     # ---- regen % remainder on the shield (switch builds tune their two shields below)
     if rg['pct'] and not regen_b:
-        tgt = next((s for s in U['shield'].slots if s.ok(27)), None) or U['gloves'].slots[1]
-        tgt.add(27, rg['pct'])
+        spots = [s for s in U['shield'].slots if s.ok(27)] + [U['gloves'].slots[1]]
+        spots += [s for s in lists if s.ok(27) and s not in spots]
+        for tgt, v in zip(spots, split(rg['pct'], line_max(27))):
+            tgt.add(27, v)
     # ---- smite: non-class Smite 63 on the shield + str/lvl + damage lines
     slider = int(o['stun'])
     # the slider trades smite damage only when the user moved it (presets keep the capped smite)
@@ -2492,6 +2556,8 @@ def plan(preset='mock_high', name='Mock', **over):
     fixed += [(sid, int(o['res_flat']) - set_bonus.get(sid, 0)) for sid in (39, 41, 43, 45)]
     fixed += [(sid, 1) for sid, on in ((115, o['itd']), (153, o['cbf'])) if on]
     for sid, total in fixed:
+        if sid == 331 and int(total) > line_max(331) * len(free(331)) and over.get('hf_mast_pct') is None:
+            total = hf_mast = o['hf_mast_pct'] = line_max(331) * len(free(331))   # fewer items, fewer mastery lines
         if int(total):
             put(sid, signed(int(total), sid))
     if dr_total:
@@ -2575,6 +2641,7 @@ def _switch_auras(P, copies):
                  if (u.kind == 'jewel' or s.idx == 0) and s.ok(151, aid)
                  and any(stat == 151 and skill > aid for stat, skill, _ in
                          (line for slot in (u.slots if u.kind == 'jewel' else u.slots[:1]) for line in slot.lines))]
+        slots = one_per_unit(slots, aid)
         capacity = AURA_LINE_MAX * len(slots)
         if not base <= level <= base + capacity:
             raise PlanError(f'Weapon set II level must be {base}–{base + capacity} with this loadout', key=key)
@@ -2713,6 +2780,7 @@ def _switch_regen(gear, regen, shared_med, warmth, *, manual, no_med=False):
         # An unused jewel or the shield's own magic list can supply the pulse on this side.
         seed = next((s for s in slots if sources[s.unit] is None and s.idx == 0 and s.ok(151, MEDITATION)), None)
         passive = ([s for s in seed.unit.slots if s.ok(151, MEDITATION)] + passive) if seed else []
+    passive = one_per_unit(passive, MEDITATION)
     med = min(regen['med'], shared_med + len(passive) * AURA_LINE_MAX)
     if manual and med != regen['med']:
         raise PlanError(f'Meditation needs more room on weapon set I for level {regen["med"]}', key='med')
@@ -2974,7 +3042,7 @@ def generate(preset='mock_high', name='Mock', *, allow_invalid_name=False, **ove
         dr = totals(model_from_plan(P))['T'].get(34, 0)
         th, ba, pct, es = int(o['thorns']), int(o['barbs']), int(o['dr_pct']), Fraction(o['es'], 100)
         if not thorns_safe(th, ba, dr, pct, es) or (ba and thorns_safe(th, 0, dr, pct, es)):
-            cap = AURA_LINE_MAX * sum(1 for s in P['lists'] if s.unit.kind != 'charm')
+            cap = AURA_LINE_MAX * len({id(s.unit) for s in P['lists'] if s.unit.kind != 'charm'})
             P = plan(preset, name, **dict(over, thorns=th, barbs=pick_barbs(th, max(ba, cap), dr, pct, es)))
     raw = build(P)
     if len(raw) >= FILE_LIMIT:
@@ -3007,6 +3075,10 @@ def summary(P, raw=None):
            f"Thorns {o['thorns']} + Barbs {o['barbs']}, ES {o['es']}%, DTM {o['dtm']}% (refill "
            f"{float(e['dtm_need'] or 0):.0f}%, LPJ ceiling {float(e['dtm_lpj'] or 0):.0f}%)",
            f"Prayer drain {float(e['prayer_drain_s']):.0f} vs regen {float(e['prayer_regen_s']):.0f} mana/s"]
+    free, free_n = thorns_free_max(totals(model_from_plan(P)))
+    out.append(f"Thorns max without taking sources: {free} ({AURA_LINE_MAX} x {free_n} items; one aura line counts per item)")
+    if o.get('life_note'):
+        out.append(o['life_note'])
     if e['thorns_dtm'] is not None:
         out.append(f"Thorns return {float(P['balance']['thorns_return']):.0f} (ES up): "
                    f"{float(e['thorns_dtm']):.0f} mana damage per hit on the target")
@@ -3218,6 +3290,11 @@ def summary_rows(model, side=None, bo=False, role=None):
                      + (': ' + ', '.join(f'{g} {d}'.strip() for g, d, _ in groups) if groups else
                         ' (passive levels only)'), status.get(f'aura_{aid}', (0, 0, INFO))[2] if n else INFO,
                      tuple((g, ', '.join(x)) for g, _, x in groups)))
+    free, free_n = thorns_free_max(t)
+    if free_n:
+        rows.append(('Auras', 'Thorns max without taking sources',
+                     f"{free} ({AURA_LINE_MAX} per item x {free_n} items whose source is Thorns or higher; "
+                     f"one line per aura counts per item)", INFO))
     rows.extend(aura_switch_rows(model))
     lvl = model['level']
     for name, flat, cap, per_level in RESISTANCES:
@@ -3351,12 +3428,12 @@ HINTS = dict(tk='hard TK points 0-99 (default 31; 31: band 524288, 30: funky 104
              level='character level 99-127', cls='character class (TK / ES need a Sorceress)',
              position='Host: DTM 500, no stun; HPJ / LPJ: high / low ping joiner (DTM 420 / 330, stun)',
              enemy_aura='TK31 mana by the enemy aura: high -> 1211974, mid -> 1310719, low -> 1572500, none -> 1572863',
-             life='max life after BO, under 8388607', oak='Oak Sage total level (life %), one source per gear item',
-             prayer='total Prayer level (31 per list = 5518); its drain (1 + 0.1875 (L - 1) per source per 2 s) '
+             life='max life after BO, under 8388607', oak='Oak Sage total level (life %), one source per gear item; at most 31 per item',
+             prayer='total Prayer level (one line per item, at most 31 each: 31 x the items that carry it); its drain (1 + 0.1875 (L - 1) per source per 2 s) '
                     'must stay under the mana regen', prayer_sources=f'Prayer sources 0-{PRAYER_SOURCE_MAX}: the charms first, then gear items and jewels',
              ith_inv='Each inventory Ith charm sends a regular charm to the stash. Swap it back in to apply its stats.',
-             thorns='Thorns total level (one source); solved first: the most the lists take whose return stays '
-                    'safe with ES up and gone', barbs='Barbs total level (one source); 0 unless Thorns alone is '
+             thorns='Thorns total level; one line per item (at most 31), so the most is 31 x the items that can carry it '
+                    'without taking a Prayer / Holy Fire source; solved first: the most whose return stays safe with ES up and gone', barbs='Barbs total level (one source); 0 unless Thorns alone is '
                     'not safe',
              med='Meditation level (one source: mana regen to the cap)',
              hf_mast_pct='cold mastery % (0: solved from the Holy Freeze damage per source / the mastery cap)',
@@ -3374,8 +3451,8 @@ HINTS = dict(tk='hard TK points 0-99 (default 31; 31: band 524288, 30: funky 104
              hfire_auto='ticked: the level and fire mastery that reach the damage per source with the fewest bits are filled in',
              hf_target='Holy Freeze damage per source (PvM), solves level and mastery; cap 8388607 (x 0.17 PvP)',
              hf_cap='cold mastery up to the per-source target (the clones: 43k-82k%)',
-             thorns_target='Thorns return from a capped incoming hit, with the target ES up; '
-                           '0 keeps level-based planning',
+             thorns_target='Thorns return from a capped incoming hit, with the target ES up; the level is at most 31 per item '
+                           '(31 x the sources); 0 keeps level-based planning',
              thorns_lvl='attacker takes damage per level (sum of the lines)',
              damage='smite PvP damage, at most 713031', stun='0-100: more stun, less smite (the line % tops out at 90)',
              stun_pct='stun % of each attack / strike line; defaults to 90 at most. 100 crashes the game: allowed only when typed',
