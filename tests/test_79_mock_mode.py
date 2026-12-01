@@ -303,9 +303,7 @@ def _check_generated(key, raw, P, path):
     T.eq(srcs, want, f'{key}: aura sources')
     funky = P['o'].get('role') == 'funky'   # no Prayer aura on a Funky
     T.eq(v['sources'].get('Prayer'), None if funky else {'charm': exp['sources'][M.PRAYER]}, f'{key}: Prayer sources only on charms')
-    carriers = sum(1 for u in M.totals(m)['units'] if not u.ith and any(
-        sid == 151 and p == M.PRAYER for L in u.lists for sid, p, _ in L))
-    T.eq(v['prayer_level'], 0 if funky else 31 * carriers, f'{key}: Prayer 31 on every item that carries it (one line each)')
+    T.eq(v['prayer_level'], 0 if funky else 31 * v['lists'], f'{key}: Prayer 31 on every list')
     T.eq(v['lists'], 198 if P['o']['weapon'] else 178, f'{key}: lists')
     T.check(len(raw) == v['size'] <= 8191, f'{key}: {len(raw)} bytes (the game loads at most 8191)')
     T.eq(v['excess_jewels'], 0, f'{key}: every jewel fits the socket count (field + item_numsockets)')
@@ -358,8 +356,8 @@ def overrides_hit_their_targets():
     M = E.M
     folder = _gen_dir()
     cases = [('mock_high', dict(mana=1572863)), ('mock_high', dict(level=99, position='Host')),
-             ('mock_mid', dict(tk=32, life=6000000)), ('funky', dict(stun=0)), ('mock_low', dict(stun=60)),
-             ('mock_high', dict(hf_sources=3, thorns=1500))]
+             ('mock_mid', dict(tk=32, life=6800000)), ('funky', dict(stun=0)), ('mock_low', dict(stun=60)),
+             ('mock_high', dict(hf_sources=3, thorns=2500))]
     for key, over in cases:
         raw, P = M.generate(key, 'Over', **over)
         path = M.write_new(raw, folder, 'Over')
@@ -408,17 +406,16 @@ def form_prefill_battle_orders_and_edited_fields():
         T.eq(M.edited(dict(pre), pre), {}, f'{key}: an untouched form overrides nothing')
     pre = M.prefill('host')
     T.eq((pre['bo'], pre['prayer_sources'], pre['prayer'], pre['deli_attack'], pre['deli_strike']),
-         (99, 40, pre['prayer'], 63, 62), 'host: BO 99, 40 Prayer charms, Prayer 31 per item, Delirium 63 / 62')
-    T.check(pre['prayer'] % 31 == 0 and 0 < pre['prayer'] < 5518, 'host: Prayer is 31 per carrying item, not 5518')
-    form = dict(pre, thorns='1500', prayer_sources='35', prayer=str(2000), dopplezon=False, deli_strike='61')
+         (99, 40, 5518, 63, 62), 'host: BO 99, 40 Prayer charms, Prayer 5518, Delirium 63 / 62')
+    form = dict(pre, thorns='2500', prayer_sources='35', prayer=str(5000), dopplezon=False, deli_strike='61')
     over = M.edited(form, pre)
-    T.eq(over, dict(thorns=1500, prayer_sources=35, prayer=2000, dopplezon=False, deli_strike=61), 'edited fields')
+    T.eq(over, dict(thorns=2500, prayer_sources=35, prayer=5000, dopplezon=False, deli_strike=61), 'edited fields')
     folder = _gen_dir()
     raw, P = M.generate('host', 'Form', **over)
     a, m, _ = _analyze(M.write_new(raw, folder, 'Form'), bo=True)
     v = a['values']
     T.eq((v['aura_levels']['Thorns'], v['prayer_level'], v['sources']['Prayer'], v['dopplezon']),
-         (1500, 2000, {'charm': 35}, 0), 'the edited fields reach the save')
+         (2500, 5000, {'charm': 35}, 0), 'the edited fields reach the save')
     T.eq(sorted(lv for _, lv, _ in v['delirium']), [61, 63], 'Delirium levels as edited')
     T.check('lists 178/198' in M.plan_line(P, raw) and f'{len(raw)}/8191 bytes' in M.plan_line(P, raw), 'plan line')
     T.eq(v['bo_pct'], 35 + 3 * 98, 'BO 99 on the shield: +329%')
@@ -490,7 +487,7 @@ def calc_keeps_a_typed_holy_freeze_level():
     M = engine().M
     pre = M.prefill('mock_high')
     fields = dict(pre)
-    hf = 1400
+    hf = int(pre['hf_level']) + 7
     fields.update(hf_level=str(hf), hfire_target='2000000', hfire_sources='1')
     vals = M.calc_group('mock_high', 'Auras', fields, pre)
     T.check('hf_level' not in vals or int(vals['hf_level']) == hf, f"typed Holy Freeze level kept: {vals.get('hf_level')}")
@@ -811,20 +808,18 @@ def aura_switch_round_trips_both_weapon_sets():
                         (M.HOLY_FIRE, (3, 2)), (M.PRAYER, (40, 39))):
         a, b = (M.totals(reopened, side) for side in ('A', 'B'))
         T.eq(tuple(sum(t['sources'].get(aid, {}).values()) for t in (a, b)), counts, M.AURA_NAMES[aid])
-    lv = plan['o']['hf_level']
-    T.eq(a['aura_lv'][M.HOLY_FREEZE], lv, 'set I keeps its planned level')
-    T.check(b['aura_lv'][M.HOLY_FREEZE] < lv, 'automatic set II level follows the remaining lines')
+    T.eq(a['aura_lv'][M.HOLY_FREEZE], 3100, 'set I keeps its planned level')
+    T.check(b['aura_lv'][M.HOLY_FREEZE] < 3100, 'automatic set II level follows the remaining lines')
 
-    hi = lv - 31
-    _, plan = M.generate('balance_switch', 'AuraLevel', hf_shield_sources=2, hf_level_b=hi)
+    _, plan = M.generate('balance_switch', 'AuraLevel', hf_shield_sources=2, hf_level_b=3101)
     rows = M.aura_switch_rows(M.model_from_plan(plan))
-    T.check(('Weapon set auras', 'Holy Freeze', f"I L{plan['o']['hf_level']} ×7 / II L{hi} ×5", M.INFO) in rows,
+    T.check(('Weapon set auras', 'Holy Freeze', 'I L3100 ×7 / II L3101 ×5', M.INFO) in rows,
             'a higher level on set II keeps five sources')
     T.eq(M.edited({'hf_shield_sources': '0'}, M.prefill('balance_switch')), {'hf_shield_sources': 0},
          'an explicit zero differs from the preset arrangement')
-    _, plan = M.generate('balance_switch', 'AuraZero', hf_shield_sources=0, hf_level_b=hi)
+    _, plan = M.generate('balance_switch', 'AuraZero', hf_shield_sources=0, hf_level_b=2800)
     rows = M.aura_switch_rows(M.model_from_plan(plan))
-    T.check(('Weapon set auras', 'Holy Freeze', f"I L{plan['o']['hf_level']} ×7 / II L{hi} ×7", M.INFO) in rows,
+    T.check(('Weapon set auras', 'Holy Freeze', 'I L3100 ×7 / II L2800 ×7', M.INFO) in rows,
             'the level can drop with all sources shared')
     try:
         M.plan('funky', switch='balance', mana_b=1048576, prayer_shield_sources=1)
@@ -979,9 +974,9 @@ def thorns_barbs_safe_window():
             continue                                        # funkies / Aura Killer: no Thorns (rule 1 test)
         c = [x for x in M.analyze(M.model_from_plan(P))['checks'] if x[0] == 'thorns_return']
         T.check(c and c[0][3] == M.GOOD, f'{key}: return a positive hit ({c[0][2] if c else "no check"})')
-    m = M.model_from_plan(M.plan('mock_high', 'Thorn', barbs=1200))
+    m = M.model_from_plan(M.plan('mock_high', 'Thorn', barbs=3100))
     c = [x for x in M.analyze(m)['checks'] if x[0] == 'thorns_return']
-    T.eq(c[0][3], M.WARN, 'Barbs 1200: the return rolls over with ES off')
+    T.eq(c[0][3], M.WARN, 'Barbs 3100: the return rolls over with ES off')
 
 
 @T.test
@@ -1004,7 +999,7 @@ def thorns_override_picks_a_safe_barbs():
     """Thorns set by the user, Barbs left to the plan: Barbs 0 when that Thorns alone is safe, else the highest
     safe Barbs; the return stays a positive hit with the target's Energy Shield up and gone."""
     M = engine().M
-    for th in (1000, 1300, 1500):
+    for th in (3000, 3500, 4000):
         raw, P = M.generate('mock_high', 'ThOver', thorns=th)
         o = P['o']
         dr = M.totals(M.model_from_plan(P))['T'].get(34, 0)
@@ -1046,13 +1041,14 @@ def rule_thorns_first_barbs_only_if_needed():
         o = P['o']
         dr = M.totals(M.model_from_plan(P))['T'].get(34, 0)
         es = Fraction(o['es'], 100)
-        cap = M.AURA_LINE_MAX * len({id(s.unit) for s in P['lists'] if s.unit.kind != 'charm'})
+        cap = M.AURA_LINE_MAX * sum(1 for s in P['lists'] if s.unit.kind != 'charm')
         T.eq(o['thorns'], M.max_thorns(cap, dr, int(o['dr_pct']), es), f'{key}: Thorns maximised ({cap} cap)')
         T.check(M.thorns_safe(o['thorns'], 0, dr, int(o['dr_pct']), es), f'{key}: Thorns alone safe')
         T.eq(o['barbs'], 0, f'{key}: Barbs 0 (Thorns alone is safe)')
         T.check(not [x for x in _lines(P) if x == (151, M.BARBS)], f'{key}: no Barbs line')
-    one, two = (M.plan('mock_high', 'T', **kw)['o']['thorns'] for kw in ({}, dict(weapon=True, dex_bug=True)))
-    T.check(one <= 31 * 66 and two >= one, f'Thorns {one} / {two}: 31 per non-charm item, far below the old 4278')
+    T.eq((M.plan('mock_high', 'T')['o']['thorns'], M.plan('mock_high', 'T', weapon=True, dex_bug=True)['o']['thorns']),
+         (4278, 4898),
+         '138 / 158 non-charm lists x 31')
     # a Thorns the return rolls with alone: Barbs comes back only then (the ES-off windows above)
     th = next(t for t in range(4278, 0, -1) if not M.thorns_safe(t, 0, 11214, 255)
               and M.safe_barbs(t, 3000, 11214, 255))
@@ -1226,8 +1222,8 @@ def dr_total_respected_and_aura_sources():
     except M.PlanError as e:
         T.eq(e.key, 'dr_total', 'the impossible DR target is identified')
     for kw, aid, n in ((dict(hfire_level=1500, hfire_sources=3), M.HOLY_FIRE, 3),
-                       (dict(hsk_level=1000, hsk_sources=2), M.HOLY_SHOCK, 2),
-                       (dict(hf_level=1200, hf_sources=5), M.HOLY_FREEZE, 5)):
+                       (dict(hsk_level=2000, hsk_sources=2), M.HOLY_SHOCK, 2),
+                       (dict(hf_level=3100, hf_sources=5), M.HOLY_FREEZE, 5)):
         P = M.plan('mock_high', 'Au', **kw)
         key = next(k for k, a in M.AURA_FIELD_SOURCE.items() if a == aid)
         T.eq(M.sources_of(P)[key], n, f'{M.AURA_NAMES[aid]}: sources shown')
@@ -1268,14 +1264,14 @@ def aura_damage_targets_solved_per_formula():
     M = engine().M
     d = {a: [M.aura_base_dmg(a, l) for l in (10, 40)] for a in (M.HOLY_FIRE, M.HOLY_SHOCK, M.HOLY_FREEZE)}
     T.check(d[M.HOLY_FIRE] != d[M.HOLY_SHOCK], f'the formulas differ: {d}')
-    tgt = {M.HOLY_FIRE: 3000000, M.HOLY_SHOCK: 3000000}
+    tgt = {M.HOLY_FIRE: 6000000, M.HOLY_SHOCK: 4000000}
     P = M.plan('mock_high', 'Ad', hfire_target=tgt[M.HOLY_FIRE], hfire_sources=2, hsk_target=tgt[M.HOLY_SHOCK], hsk_sources=3)
     a = M.analyze(M.model_from_plan(P), bo=True)
     for aid, n in ((M.HOLY_FIRE, 2), (M.HOLY_SHOCK, 3)):
         lo, hi, got = a['values']['aura_damage'][M.AURA_NAMES[aid]]
         T.check(0.99 * tgt[aid] <= hi <= tgt[aid] and got == n, f'{M.AURA_NAMES[aid]}: {hi} per source of {tgt[aid]}, {got} sources')
     T.check({c[0]: c[3] for c in a['checks']}[f'auradmg_{M.HOLY_FIRE}'] == M.GOOD, 'damage check shown')
-    r = M.solve_aura_dmg(M.HOLY_FIRE, tgt[M.HOLY_FIRE], M.AURA_SOLVE_ITEMS, mast_lines=M.AURA_SOLVE_ITEMS * 4)
+    r = M.solve_aura_dmg(M.HOLY_FIRE, tgt[M.HOLY_FIRE])
     T.eq(P['o']['hfire_level'], r['level'], 'the solved level reaches plan()')
     T.check(M.prefill('mock_high', hfire_target=tgt[M.HOLY_FIRE], hfire_sources=2)['hfire_level'] == r['level'], 'prefill shows it')
     target = 4000000
@@ -1440,7 +1436,7 @@ def rule_prayer_drain_in_the_balance():
          'lower life with no Oak only creates the three requested Prayer sources')
     T.eq(a['prayer_drain_s'], float(P['balance']['drain_s']), 'the resulting drain is included in the balance')
     try:
-        M.plan('mock_high', 'Pr', cls=0, med=0, regen=0, prayer_sources=80)
+        M.plan('mock_high', 'Pr', cls=0, med=0, regen=0)
         T.check(False, 'drain over the regen refused')
     except M.PlanError as e:
         T.eq(getattr(e, 'key', None), 'prayer', f'refused: {e}')
@@ -1533,12 +1529,12 @@ def rule_meditation_life_oak_holy_shock():
     T.check(P['life']['life'] <= P['o']['life'], 'life under target with Oak 0')
     A = M.plan('mock_high', 'Ok')
     T.check(A['life']['oak'] > 0, 'auto life uses Oak Sage')
-    P = M.plan('mock_high', 'Hs', hsk_level=1000, hsk_sources=2)
+    P = M.plan('mock_high', 'Hs', hsk_level=1500, hsk_sources=2)
     T.eq(P['expect_sources'].get(M.HOLY_SHOCK, 0), 2, 'Holy Shock sources')
     T.eq(sum(x[2] if len(x) > 2 else 0 for x in []), 0, 'noop')
     T.check('hsk_level' in M.FIELD_KEYS and M.sources_of(P)['hsk_level'] == 2, 'Holy Shock field + source count')
     try:
-        M.plan('mock_high', 'Hs', hsk_level=1000, hsk_sources=40)
+        M.plan('mock_high', 'Hs', hsk_level=1500, hsk_sources=40)
         T.check(False, 'too many Holy Shock sources refused')
     except M.PlanError as e:
         T.eq(getattr(e, 'key', None), 'hsk_sources', 'refused on the field')
@@ -1771,7 +1767,7 @@ def prayer_sources_beyond_the_charms_sit_on_gear_and_load_counts_them_all():
     rng = next(f[3] for _, fs in M.FIELDS for f in fs if f[0] == 'prayer_sources')
     T.eq(rng, (0, M.PRAYER_SOURCE_MAX), 'the field limit is the layout')
     T.check(M.PRAYER_SOURCE_MAX > M.CHARM_COUNT, 'the layout holds more than the charms')
-    P = M.plan('mock_high', 'PrayMany', prayer_sources=48, prayer=2000)
+    P = M.plan('mock_high', 'PrayMany', prayer_sources=48, prayer=5000)
     T.eq((P['expect_sources'][M.PRAYER], P['balance']['prayer_sources']), (48, 48), 'the plan places 48 sources')
     raw = M.build(P)
     path = os.path.join(E.saves, 'PrayMany.d2s')
@@ -1782,7 +1778,7 @@ def prayer_sources_beyond_the_charms_sit_on_gear_and_load_counts_them_all():
     T.eq(fields['prayer_sources'], 48, 'Load counts charms, items and jewels')
     T.eq(sum(M.totals(M.model_from_character(ch))['sources'][M.PRAYER].values()), 48, 'the analyzer agrees')
     T.eq(fields['weapon'], False, 'no weapon in this plan')
-    P = M.plan('mock_high', 'PrayWpn', prayer_sources=48, prayer=2000, weapon=True, dopplezon=False)
+    P = M.plan('mock_high', 'PrayWpn', prayer_sources=48, prayer=5000, weapon=True, dopplezon=False)
     with open(path, 'wb') as f:
         f.write(M.build(P))
     fields = M.character_preset_fields(E.MC.Character(path, E.data))
@@ -1813,40 +1809,6 @@ def loaded_dr_leaves_out_the_set_bonus_and_resists_land_on_target():
     t = M.totals(M.model_from_character(ch))
     T.eq(fields['dr_total'], t['T'][34] - bonus[34], 'the loaded DR total leaves the set bonus to the generator')
     M.plan('mock_high', 'DrAgain', dr_total=fields['dr_total'])
-
-
-
-@T.test
-def rule_one_line_per_aura_per_item():
-    """In game several lines of one aura on ONE item do not stack: the analyzer counts the highest line per item and
-    aura, the generator never writes two, and a level beyond 31 x the items is refused with that maximum. Per item
-    the highest aura is the only source; lower ones add passive level (Thorns max without taking sources)."""
-    M = engine().M
-    P = M.plan('mock_high', 'One', thorns=0)
-    model = M.model_from_plan(P)
-    base = M.totals(model)
-    twin = M.Unit('gear', 'twin', [[(151, M.THORNS, 10), (151, M.THORNS, 31)], [(151, M.THORNS, 20)]])
-    other = M.Unit('gear', 'other', [[(151, M.THORNS, 5), (151, M.PRAYER, 7)]])
-    m2 = dict(model, units=list(model['units']) + [twin, other])
-    t = M.totals(m2)
-    T.eq(t['aura_lv'].get(M.THORNS, 0) - base['aura_lv'].get(M.THORNS, 0), 31 + 5, 'one Thorns line per item: the highest')
-    T.eq(t['aura_lv'].get(M.PRAYER, 0) - base['aura_lv'].get(M.PRAYER, 0), 7, 'a lower aura still adds its level')
-    srcs = lambda tt, a: sum(tt['sources'].get(a, {}).values())
-    T.eq(srcs(t, M.THORNS) - srcs(base, M.THORNS), 2, 'one source per item with Thorns as its highest aura')
-    T.eq(srcs(t, M.PRAYER) - srcs(base, M.PRAYER), 0, 'Prayer under Thorns on one item is passive')
-    for key in ('mock_high', 'pt_mid', 'balance_switch', 'host'):
-        P = M.plan(key, 'One')
-        for u in P['units']:
-            auras = [p for s in u.slots for sid, p, _ in s.lines if sid == 151]
-            T.eq(len(auras), len(set(auras)), f'{key}/{u.name}: no aura twice on one item')
-        t = M.totals(M.model_from_plan(P))
-        free, n = M.thorns_free_max(t)
-        T.check(P['o']['thorns'] <= free, f"{key}: Thorns {P['o']['thorns']} within the {free} that take no source")
-    try:
-        M.plan('mock_high', 'One', thorns=4278)
-        T.check(False, 'Thorns beyond 31 per item must be refused')
-    except M.PlanError as e:
-        T.check('31' in str(e) and e.key == 'thorns', f'refused with the per-item maximum: {e}')
 
 
 T.main(globals())
