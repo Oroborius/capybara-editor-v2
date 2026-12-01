@@ -1811,4 +1811,23 @@ def loaded_dr_leaves_out_the_set_bonus_and_resists_land_on_target():
     M.plan('mock_high', 'DrAgain', dr_total=fields['dr_total'])
 
 
+@T.test
+def thorns_never_sits_on_a_lower_source_unit():
+    """A unit's highest aura id is its source: Thorns (103) must not sit on a unit meant to source Prayer / Holy Fire."""
+    M = engine().M
+    for key in ('mock_high', 'pt_mid', 'balance_switch', 'host'):
+        P = M.plan(key, 'One')
+        for u in P['units']:
+            ids = {p for sl in u.slots for sid, p, _ in sl.lines if sid == 151}
+            if u.role in ('prayer', 'hfire'):
+                T.check(not any(a > (M.PRAYER if u.role == 'prayer' else M.HOLY_FIRE) for a in ids),
+                        f'{key}/{u.name}: {u.role} unit carries a higher aura {sorted(ids)}')
+        t = M.totals(M.model_from_plan(P))
+        free, n = M.thorns_free_max(t)
+        T.check(P['o']['thorns'] <= free, f"{key}: Thorns {P['o']['thorns']} within the {free} that take no source")
+        on_low = sum(v for u in t['units'] if (u.source() or 0) < M.THORNS for L in u.lists
+                     for sid, p, v in L if sid == 151 and p == M.THORNS)
+        T.eq(on_low, 0, f'{key}: no Thorns level on a Prayer / Holy Fire unit')
+
+
 T.main(globals())

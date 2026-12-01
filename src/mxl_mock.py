@@ -606,6 +606,14 @@ class Unit:
         return max(a) if a else None
 
 
+def thorns_free_max(t):
+    """The highest Thorns level that takes no source: lines of at most AURA_LINE_MAX on the stat lists of units
+    whose source is Thorns or a higher aura. On a unit meant to source Prayer / Holy Fire a Thorns line (id 103)
+    would become its highest aura and replace that source."""
+    n = sum(len(u.lists) for u in t['units'] if not u.ith and (u.source() or 0) >= THORNS)
+    return AURA_LINE_MAX * n, n
+
+
 def _side_of_body(body):
     """Weapon side of an equipped body slot: 'A' (4/5, the first pair), 'B' (11/12), None (both)."""
     return 'A' if body in (4, 5) else 'B' if body in (11, 12) else None
@@ -3218,6 +3226,10 @@ def summary_rows(model, side=None, bo=False, role=None):
                      + (': ' + ', '.join(f'{g} {d}'.strip() for g, d, _ in groups) if groups else
                         ' (passive levels only)'), status.get(f'aura_{aid}', (0, 0, INFO))[2] if n else INFO,
                      tuple((g, ', '.join(x)) for g, _, x in groups)))
+    free, free_n = thorns_free_max(t)
+    if free_n:
+        rows.append(('Auras', 'Thorns max without taking sources',
+                     f"{free} ({AURA_LINE_MAX} per list x {free_n} lists on units whose source is Thorns or higher)", INFO))
     rows.extend(aura_switch_rows(model))
     lvl = model['level']
     for name, flat, cap, per_level in RESISTANCES:
