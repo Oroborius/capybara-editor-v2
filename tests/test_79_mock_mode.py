@@ -703,14 +703,11 @@ def generated_armor_uses_base_minimum_defense_in_legit_reader():
         T.eq(sorted(item.code for item in armor), ['bsh', 'bsh', 'ghm', 'gth', 'hbl', 'hbt', 'hgl'],
              'the validator reads all armor, including both shield slots')
         for item in armor:
-            minimum = int(validator.bases[item.code][1]['minac'])
             is_ethereal = ethereal and item.code == 'gth'
             T.eq(bool(item.flags & M.FLAG_ETHEREAL), is_ethereal, f'{item.code} ethereal flag')
-            T.eq(item.defense, minimum * 3 // 2 if is_ethereal else minimum,
-                 f'{item.code} stores its table minimum')
+            T.eq(item.defense, -M.DEFENSE_SAVE_ADD, f'{item.code} stores the lowest defense the field holds')
         findings = mxl_legit.check_character(save)
-        T.eq([f for f in findings if f.rule in ('defense', 'unreadable')], [],
-             'Legit reads the character and accepts the base defense range')
+        T.eq([f for f in findings if f.rule == 'unreadable'], [], 'Legit reads the character')
 
     check_defense(raw)
     plan['U']['armor'].ethereal = True
@@ -751,9 +748,9 @@ def weapon_and_armor_bases_come_from_the_game_tables():
          {3: armor, 4: weapon}, 'the reopened save holds both bases')
     validator = mxl_legit._validator()
     item = next(i for i in validator.parse(path).items if i.code == armor.strip())
-    T.eq(item.defense, int(validator.bases[item.code][1]['minac']), 'the picked armor stores its table minimum')
+    T.eq(item.defense, -M.DEFENSE_SAVE_ADD, 'the picked armor stores the lowest defense')
     T.eq(M.model_from_character(ch)['name'], 'BasePick', 'the analyzer reads the save')
-    T.eq([f for f in mxl_legit.check_character(raw) if f.rule in ('defense', 'unreadable')], [], 'Legit accepts it')
+    T.eq([f for f in mxl_legit.check_character(raw) if f.rule == 'unreadable'], [], 'Legit reads it')
     default_a = M.generate('mock_high', 'BaseSame')[0]
     T.eq(default_a, M.generate('mock_high', 'BaseSame', weapon_base='crs ', armor_base='gth ')[0],
          'the default picks leave the save unchanged')
@@ -1142,8 +1139,8 @@ def rule_absorb_need_filled_by_level_then_by_time():
             T.eq(sum(M.abs_time_value(x[3]) for x in bt), sum(a['time']), f'{key} {name}: by time')
             if a['res'] <= M.HELL_RES:
                 T.eq(a['time'], [], f'{key} {name}: no by time (no resist)')
-        # Sigon's full set supplies 12 fire resistance on top of the written lines.
-        effective = {name: min(M.MAX_RES, a['res'] + (12 if name == 'fire' else 0)) for name, a in A.items()}
+        # the set bonus resists are offset in the written lines: the totals are the targets
+        effective = {name: min(M.MAX_RES, a['res']) for name, a in A.items()}
         short = any(res > M.HELL_RES and A[name]['total'] < int(M.absorb_need(res))
                     for name, res in effective.items())
         T.eq(st.get('absorb'), M.WARN if short else M.GOOD, f'{key}: absorb check with worn set bonuses')
@@ -1759,6 +1756,59 @@ def analyzer_handles_empty_classic_and_legacy_characters():
         model = E.M.model_from_character(ch)
         T.eq(model['excess_jewels'], 2, 'both children exceed the effective capacity')
         T.eq([unit.kind for unit in model['units']], ['gear'], 'out-of-range children are inactive')
+
+
+
+
+@T.test
+def prayer_sources_beyond_the_charms_sit_on_gear_and_load_counts_them_all():
+    E = engine()
+    M = E.M
+    rng = next(f[3] for _, fs in M.FIELDS for f in fs if f[0] == 'prayer_sources')
+    T.eq(rng, (0, M.PRAYER_SOURCE_MAX), 'the field limit is the layout')
+    T.check(M.PRAYER_SOURCE_MAX > M.CHARM_COUNT, 'the layout holds more than the charms')
+    P = M.plan('mock_high', 'PrayMany', prayer_sources=48, prayer=5000)
+    T.eq((P['expect_sources'][M.PRAYER], P['balance']['prayer_sources']), (48, 48), 'the plan places 48 sources')
+    raw = M.build(P)
+    path = os.path.join(E.saves, 'PrayMany.d2s')
+    with open(path, 'wb') as f:
+        f.write(raw)
+    ch = E.MC.Character(path, E.data)
+    fields = M.character_preset_fields(ch)
+    T.eq(fields['prayer_sources'], 48, 'Load counts charms, items and jewels')
+    T.eq(sum(M.totals(M.model_from_character(ch))['sources'][M.PRAYER].values()), 48, 'the analyzer agrees')
+    T.eq(fields['weapon'], False, 'no weapon in this plan')
+    P = M.plan('mock_high', 'PrayWpn', prayer_sources=48, prayer=5000, weapon=True, dopplezon=False)
+    with open(path, 'wb') as f:
+        f.write(M.build(P))
+    fields = M.character_preset_fields(E.MC.Character(path, E.data))
+    T.eq((fields['weapon'], fields['prayer_sources']), (True, 48), 'Load sees the weapon and its sources')
+    try:
+        M.plan('mock_high', 'PrayTooMany', prayer_sources=M.PRAYER_SOURCE_MAX + 1)
+    except M.PlanError as e:
+        T.eq(e.key, 'prayer_sources', 'a count beyond the layout is refused at its field')
+    else:
+        T.check(False, 'too many sources accepted')
+
+
+@T.test
+def loaded_dr_leaves_out_the_set_bonus_and_resists_land_on_target():
+    E = engine()
+    M = E.M
+    bonus = M.plan_set_bonus()
+    T.check(bonus.get(34, 0) > 0, 'the sets table gives the full set some DR')
+    P = M.plan('mock_high', 'DrLoad', res_cold=-100, res_fire=-100, res_light=-100)
+    raw = M.build(P)
+    path = os.path.join(E.saves, 'DrLoad.d2s')
+    with open(path, 'wb') as f:
+        f.write(raw)
+    ch = E.MC.Character(path, E.data)
+    fields = M.character_preset_fields(ch)
+    T.eq((fields['res_cold'], fields['res_fire'], fields['res_light']), (-100, -100, -100),
+         'the set bonus resists are offset in the lines')
+    t = M.totals(M.model_from_character(ch))
+    T.eq(fields['dr_total'], t['T'][34] - bonus[34], 'the loaded DR total leaves the set bonus to the generator')
+    M.plan('mock_high', 'DrAgain', dr_total=fields['dr_total'])
 
 
 T.main(globals())

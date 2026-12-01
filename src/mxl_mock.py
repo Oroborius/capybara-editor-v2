@@ -684,6 +684,27 @@ def _set_effects(model, side):
     return members, masks, bonuses, complete
 
 
+def plan_set_bonus():
+    """{stat id: value} the game adds from the sets table when the plan's Sigon's items are all worn (the
+    partial and full set bonuses of its owner). {} without the tables."""
+    folder = getattr(_DATA, 'folder', None)
+    if folder in _SET_BONUS_CACHE:
+        return dict(_SET_BONUS_CACHE[folder])
+    tables = _set_tables(_DATA)
+    if not tables[0]:
+        return {}
+    model = dict(set_tables=tables, set_data=_DATA, set_ids={'A': {g[3] for g in GEAR}, 'B': set(), None: set()})
+    out = {}
+    for unit in _set_effects(model, 'A')[2]:
+        for sid, _, v in unit.lines():
+            out[sid] = out.get(sid, 0) + v
+    _SET_BONUS_CACHE[folder] = dict(out)
+    return out
+
+
+_SET_BONUS_CACHE = {}
+
+
 def _stat_lines(rows):
     return [(stat['id'], stat.get('param'), stat['value']) for stat in rows]
 
@@ -1688,6 +1709,8 @@ SOCKET_STAT = 8
 MAX_SOCKETS = 7
 JEWELS = 7
 CHARM_COUNT = 40
+# Prayer sources the layout can hold: every charm, every gear item and every socketed jewel (a source per unit)
+PRAYER_SOURCE_MAX = CHARM_COUNT + len(GEAR) + 1 + JEWELS * (sum(g[4] for g in GEAR) + 1)
 ITH_STASH_MAX = 100                  # Ith charms in the stash (10 x 10 cells)
 WEAPON_REQ = {'crs ': (43, 27)}      # str / dex requirement of the weapon base (weapons.txt)
 # size tricks of the reference clones (docs/review/mock-pi-data/editor-tricks.txt): socketed jewels are NORMAL
@@ -2140,7 +2163,9 @@ def plan(preset='mock_high', name='Mock', **over):
                 units.append(k)
     if o.get('role') == 'funky':        # a Funky's mana drain from a Prayer aura can kill it: no aura sources
         o['prayer_sources'] = 0
-    nps = CHARM_COUNT if o['prayer_sources'] is None else max(0, min(CHARM_COUNT, int(o['prayer_sources'])))
+    want = CHARM_COUNT if o['prayer_sources'] is None else max(0, int(o['prayer_sources']))
+    nps = min(CHARM_COUNT, want)
+    extra_src = want - nps                              # the rest sit on gear items and jewels (cover units)
     n_norm = CHARM_COUNT - o['ith_inv']
     charms = [PUnit('charm', f'charm{i}', 1, 'prayer' if i < nps else 'cover') for i in range(CHARM_COUNT)]
     for c in charms[n_norm:]:
@@ -2230,7 +2255,7 @@ def plan(preset='mock_high', name='Mock', **over):
         extra = max(rg['med'], regen_b['med']) - shared_med
         reserve = max(0, -(-extra // AURA_LINE_MAX) - len(shield.slots))
         reserve = -(-reserve // 2)  # Two stat lists per jewel.
-    aura_switch = _aura_roles(o, hf_jewels, dict(hf=H, hsk=HS, hfire=HFI, prayer=nps), reserve)
+    aura_switch = _aura_roles(o, hf_jewels, dict(hf=H, hsk=HS, hfire=HFI, prayer=want), reserve)
     if regen_b and shared_med == 0 and (rg['med'] or regen_b['med']):
         # Keep one source available when only one set should have Meditation.
         seed = next((u for u in hf_jewels if u.parent is shield and u.role == 'cover'), shield)
@@ -2238,15 +2263,24 @@ def plan(preset='mock_high', name='Mock', **over):
     n_prayer_shield = aura_switch.get(PRAYER, (0, 0))[0]
     for c in charms[:n_prayer_shield]:
         c.role = 'cover'
+    if extra_src:               # Prayer beyond the charms: jewels first, then gear items (weapon set I / shared)
+        free_src = [u for u in units if u.role == 'cover' and u.name not in ('gloves', 'boots', 'belt') and not u.ith and not u.stash and u.side in (None, 'A')]
+        free_src.sort(key=lambda u: u.kind != 'jewel')   # jewels first: they have the fewest lists
+        if extra_src > len(free_src):
+            raise PlanError(f'Prayer sources {want}: the layout holds {nps + len(free_src)} (the charms plus '
+                            f'{len(free_src)} free gear items and jewels)', key='prayer_sources')
+        for u in free_src[:extra_src]:
+            u.role = 'prayer'
     # ---- Thorns first, Barbs only if still needed (user): against the flat DR the plan writes (one line per list)
     # and the target ES% of the form; a user's Thorns / Barbs stay as typed (the analyzer warns)
     es = Fraction(o['es'], 100)
     n_all = nl
     th_cap = AURA_LINE_MAX * sum(len(u.slots) for u in units if u.kind != 'charm' and not u.ith
-                                 and u.role not in ('hsk', 'hfire', 'switch_med'))  # Preserve reserved aura sources.
+                                 and u.role not in ('hsk', 'hfire', 'switch_med', 'prayer'))  # Preserve reserved aura sources.
     dr_per = max(0, min(63, int(o['dr'])))
     # DR (user, 2026-11-24): every list carries the per-list value only at the full 63 (11221 DR); a lower total
     # target ('dr_total') puts lines on just the lists it needs
+    set_bonus = plan_set_bonus()
     dr_total = n_all * dr_per if o['dr_total'] is None else int(o['dr_total'])
     if not 0 <= dr_total <= n_all * line_max(34):
         raise PlanError(f'DR total {dr_total}: at most {n_all * line_max(34)} fits on the active lists', key='dr_total')
@@ -2454,7 +2488,8 @@ def plan(preset='mock_high', name='Mock', **over):
              (114, int(o['dtm'])), (331, hf_mast), (335, o['pierce']),
              (333, o['pierce_fire']), (334, o['pierce_light']),
              (329, o['aura_mast'].get(HOLY_FIRE, 0)), (330, o['aura_mast'].get(HOLY_SHOCK, 0))]
-    fixed += [(sid, o['res_flat']) for sid in (39, 41, 43, 45)]
+    # the set bonus resists come on top in game: offset them so the element lands on the target
+    fixed += [(sid, int(o['res_flat']) - set_bonus.get(sid, 0)) for sid in (39, 41, 43, 45)]
     fixed += [(sid, 1) for sid, on in ((115, o['itd']), (153, o['cbf'])) if on]
     for sid, total in fixed:
         if int(total):
@@ -2837,10 +2872,6 @@ def _item_records(P):
     rng = random.Random(P['rng_seed'])
     out = []
     units = P['units']
-    folder = getattr(_DATA, 'folder', None) or _data_folder()
-    if not folder:
-        raise PlanError('Select a Diablo II 1.14d game folder to read base armor defense')
-    minimums = _armor_minimums(folder)
     for u in units:
         if u.kind != 'gear':
             continue
@@ -2855,10 +2886,7 @@ def _item_records(P):
                    lists=[([(194, None, MAX_SOCKETS - (socket_field(u.code) or 0))] if kids else []) + u.slots[0].lines],
                    set_lists=[s.lines for s in u.slots[1:6]])
         if _vanilla_base(u.code)[0] == 'armor':
-            if u.code not in minimums:
-                raise PlanError(f'{u.code.strip()}: no minimum defense in the selected armor table')
-            defense = minimums[u.code]
-            rec['defense_raw'] = (defense * 3 // 2 if f & FLAG_ETHEREAL else defense) + DEFENSE_SAVE_ADD
+            rec['defense_raw'] = 0              # the lowest value the field holds: -DEFENSE_SAVE_ADD defense
         if u.ith:                       # nondescript runeword: flag set, id 0xFFFF, empty runeword list
             rec.update(runeword_id=0xFFFF, rw_list=[])
         grp = [rec]
@@ -3247,7 +3275,7 @@ FIELDS = (
                       ('replenish', 'Replenish life (bulk lines)', 'bool', None),
                       ('no_med_weapon', 'No Meditation on weapon/shield', 'bool', None))),
     ('Auras', (('prayer', 'Prayer level', 'int', (0, UNCAPPED)),
-               ('prayer_sources', 'Prayer sources', 'int', (0, CHARM_COUNT)),
+               ('prayer_sources', 'Prayer sources', 'int', (0, PRAYER_SOURCE_MAX)),
                ('ith_inv', 'Ith charms (inventory)', 'int', (0, CHARM_COUNT)),
                ('ith_charms', 'Ith charms (stash, move in by hand)', 'int', (0, ITH_STASH_MAX)),
                ('oak', 'Oak Sage level', 'int', (0, UNCAPPED)),
@@ -3325,7 +3353,7 @@ HINTS = dict(tk='hard TK points 0-99 (default 31; 31: band 524288, 30: funky 104
              enemy_aura='TK31 mana by the enemy aura: high -> 1211974, mid -> 1310719, low -> 1572500, none -> 1572863',
              life='max life after BO, under 8388607', oak='Oak Sage total level (life %), one source per gear item',
              prayer='total Prayer level (31 per list = 5518); its drain (1 + 0.1875 (L - 1) per source per 2 s) '
-                    'must stay under the mana regen', prayer_sources='Prayer charms 0-40',
+                    'must stay under the mana regen', prayer_sources=f'Prayer sources 0-{PRAYER_SOURCE_MAX}: the charms first, then gear items and jewels',
              ith_inv='Each inventory Ith charm sends a regular charm to the stash. Swap it back in to apply its stats.',
              thorns='Thorns total level (one source); solved first: the most the lists take whose return stays '
                     'safe with ES up and gone', barbs='Barbs total level (one source); 0 unless Thorns alone is '
@@ -3490,6 +3518,8 @@ def character_preset_fields(ch):
                          dr_pct=36, mdr=35, dtm=114, ow=135, target_def=116, curse_res=109,
                          pierce=335, pierce_fire=333, pierce_light=334, thorns_lvl=238).items():
         fields[key] = stats.get(sid, 0)
+    # the owner-level set bonus (sets table) comes on top of the written lines: the generator adds it itself
+    fields['dr_total'] -= sum(v for u in t['units'] if u.kind == 'set' for sid, _, v in u.lines() if sid == 34)
     fields.update({key: auras.get(aid, 0) for key, aid in AURA_FIELD_SOURCE.items()})
     for key, aid in dict(prayer_sources=PRAYER, hf_sources=HOLY_FREEZE,
                          hsk_sources=HOLY_SHOCK, hfire_sources=HOLY_FIRE).items():
@@ -3501,6 +3531,9 @@ def character_preset_fields(ch):
         if len(values) == 1:
             fields[key] = values.pop()
     fields.update(cbf=bool(stats.get(153)), itd=bool(stats.get(115)), replenish=stats.get(74, 0) > 0)
+    # a worn weapon (a socketed one adds its jewels' lists to the plan)
+    fields['weapon'] = any(e.it.get('location') == 1 and e.it.get('equipped') in (4, 5, 11, 12)
+                           and not is_shield(e.it.get('code', '')) for e in ch.items)
     if 0 <= stats.get(27, 0) <= FIELD_EXTRA['regen'][1]:
         fields['regen'] = stats.get(27, 0)
     return fields
