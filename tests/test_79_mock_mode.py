@@ -682,7 +682,7 @@ def every_preset_has_every_clone_category():
         ct = M.category_totals(m, 'A')
         for k in M.CLONE_PROFILE[role]['always']:
             t = M.CLONE_PROFILE[role]['typical'].get(k)
-            if t and t > 0:
+            if t and t > 0 and not (k == 'thorns' and M.PRESETS[key].get('thorns_target')):    # Mock presets aim for a set return
                 T.check(ct[k][0] * 3 >= t, f'{key}: {k} total {ct[k][0]} vs the clones {t}')
 
 
@@ -1037,7 +1037,7 @@ def rule_thorns_first_barbs_only_if_needed():
     for key in M.PRESET_ORDER:
         if M.PRESETS[key].get('thorns') == 0:
             continue                                        # no Thorns at all (rule_no_thorns_on_funky_and_ak)
-        raw, P = M.generate(key, 'Thorn')
+        raw, P = M.generate(key, 'Thorn', thorns_target=0)
         o = P['o']
         dr = M.totals(M.model_from_plan(P))['T'].get(34, 0)
         es = Fraction(o['es'], 100)
@@ -1046,7 +1046,7 @@ def rule_thorns_first_barbs_only_if_needed():
         T.check(M.thorns_safe(o['thorns'], 0, dr, int(o['dr_pct']), es), f'{key}: Thorns alone safe')
         T.eq(o['barbs'], 0, f'{key}: Barbs 0 (Thorns alone is safe)')
         T.check(not [x for x in _lines(P) if x == (151, M.BARBS)], f'{key}: no Barbs line')
-    T.eq((M.plan('mock_high', 'T')['o']['thorns'], M.plan('mock_high', 'T', weapon=True, dex_bug=True)['o']['thorns']),
+    T.eq((M.plan('mock_high', 'T', thorns_target=0)['o']['thorns'], M.plan('mock_high', 'T', weapon=True, dex_bug=True, thorns_target=0)['o']['thorns']),
          (4278, 4898),
          '138 / 158 non-charm lists x 31')
     # a Thorns the return rolls with alone: Barbs comes back only then (the ES-off windows above)
@@ -1279,6 +1279,23 @@ def aura_damage_targets_solved_per_formula():
     a = M.analyze(M.model_from_plan(P))['values']['aura_damage']['Holy Freeze']
     T.eq(a[2], 1, 'a typed Holy Freeze damage target adds a source when the source count is zero')
     T.check(target - target // 1000 <= a[1] <= target, 'the Holy Freeze target uses the selected formula')
+
+
+@T.test
+def mock_presets_aim_for_the_default_thorns_return():
+    M = engine().M
+    goal = 713032.595
+    for preset in ('mock_high', 'mock_mid', 'mock_low'):
+        plan = M.plan(preset, 'Th')
+        report = M.analyze(M.model_from_plan(plan))
+        level, barbs = plan['o']['thorns'], plan['o']['barbs']
+        ret = float(plan['balance']['thorns_return'])
+        T.check(abs(ret - goal) <= goal * .01, f'{preset}: Thorns return {ret} within 1% of {goal}')
+        dr = report['values']['dr']
+        T.check(M.thorns_safe(level, barbs, dr, int(plan['o']['dr_pct']), Fraction(plan['o']['es'], 100)),
+                f'{preset}: Thorns {level} is placed safely')
+    typed = M.plan('mock_high', 'Th', thorns=100)
+    T.eq(typed['o']['thorns'], 100, 'a typed Thorns level beats the preset target')
 
 
 @T.test
