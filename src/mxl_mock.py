@@ -3366,6 +3366,36 @@ def _parse(k, v):
         raise PlanError(f'{s!r} is not a number', key=k)
 
 
+def character_preset_fields(ch):
+    """Generator fields with an equivalent on the character's active weapon set."""
+    model = model_from_character(ch)
+    t = totals(model, sides(model)[0])
+    stats, auras = t['T'], t['aura_lv']
+    bo = bo_pct(model, t)
+    fields = dict(cls=CLASSES[ch.cls], level=ch.level,
+                  tk=model['skills'].get(TELEKINESIS, 0) if ch.cls == 1 else 0,
+                  bo=(bo - 35) // 3 + 1 if bo else 0,
+                  mana=int(mana_of(model, t, bo=True)[0]), life=int(life_of(model, t, bo=True)))
+    for key, sid in dict(ias=93, frw=96, fhr=99, fcr=105, nv_ias=68, nv_frw=67, dr_total=34,
+                         dr_pct=36, mdr=35, dtm=114, ow=135, target_def=116, curse_res=109,
+                         pierce=335, pierce_fire=333, pierce_light=334, thorns_lvl=238).items():
+        fields[key] = stats.get(sid, 0)
+    fields.update({key: auras.get(aid, 0) for key, aid in AURA_FIELD_SOURCE.items()})
+    for key, aid in dict(prayer_sources=PRAYER, hf_sources=HOLY_FREEZE,
+                         hsk_sources=HOLY_SHOCK, hfire_sources=HOLY_FIRE).items():
+        fields[key] = sum(t['sources'].get(aid, {}).values())
+    for name, flat, _, per_level in RESISTANCES[:3]:
+        fields[f'res_{name}'] = element_res_total(stats.get(flat, 0), stats.get(per_level, 0), ch.level)
+    for key, ids in dict(abs_pct=(142, 144, 148), abs_flat=(143, 145, 149), dodge=(338, 339, 340)).items():
+        values = {stats.get(sid, 0) for sid in ids}
+        if len(values) == 1:
+            fields[key] = values.pop()
+    fields.update(cbf=bool(stats.get(153)), itd=bool(stats.get(115)), replenish=stats.get(74, 0) > 0)
+    if 0 <= stats.get(27, 0) <= FIELD_EXTRA['regen'][1]:
+        fields['regen'] = stats.get(27, 0)
+    return fields
+
+
 def edited(fields, pre):
     """options() overrides from the form: only the fields that differ from the prefill (the others stay solved
     by plan(), so changing the mana re-solves Meditation / Oak). Raises PlanError (with .key) on a bad field."""

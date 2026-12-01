@@ -10,9 +10,12 @@ A small "Mock Mode" toggle at the very right of the top bar switches the mode (k
 - Analyzer: the checks and the same summary panel for the loaded character;
 The summary panel (SummaryPanel) shows ONE weapon switch (A / B, weapon slots I / II): the other switch's items
 count nothing. The engine is mxl_mock (no GUI there)."""
+import json
 import os
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 import tkinter as tk
-from tkinter import messagebox, ttk
+from tkinter import messagebox, simpledialog, ttk
 
 import mxl_mock as M
 import mxl_scroll
@@ -419,12 +422,14 @@ class MockPage:
         pw.add(left, weight=1)
         pw.add(right, weight=1)
         left.columnconfigure(1, weight=1)
-        left.rowconfigure(6, weight=1)
+        left.rowconfigure(7, weight=1)
         self.labels = {M.PRESETS[k]['label']: k for k in M.PRESET_ORDER}
+        self.personal = {}
+        self.preset_path = None
         self.preset = tk.StringVar(value=M.PRESETS['mock_high']['label'])
         self.name = tk.StringVar(value='MockHigh')
         ttk.Label(left, text=T('mock.preset', 'Preset')).grid(row=0, column=0, sticky='w')
-        cb = ttk.Combobox(left, textvariable=self.preset, values=list(self.labels), state='readonly', width=16)
+        cb = self.preset_combo = ttk.Combobox(left, textvariable=self.preset, values=list(self.labels), state='readonly', width=16)
         cb.grid(row=0, column=1, sticky='ew', pady=1)
         cb.bind('<<ComboboxSelected>>', lambda e: self._preset_changed())
         ttk.Label(left, text=T('mock.name', 'Name')).grid(row=1, column=0, sticky='w')
@@ -458,6 +463,14 @@ class MockPage:
         # the two text lines wrap at the pane's width (800 x 600: about 280 px)
         left.bind('<Configure>', lambda e: [w.configure(wraplength=max(150, e.width - 8))
                                             for w in (self.note, self.status, name_hint)], add='+')
+        presets = ttk.Frame(left)
+        presets.grid(row=6, column=0, columnspan=3, sticky='w')
+        ttk.Button(presets, text=T('mock.preset.save', 'Save as preset...'),
+                   command=self.save_preset).pack(side='left')
+        self.delete_btn = ttk.Button(presets, text=T('mock.preset.delete', 'Delete preset'),
+                                     command=self.delete_preset)
+        self.delete_btn.pack(side='left', padx=4)
+        self._reload_presets()
         # the fields: one tab per group (tabs on the left side), each a scroll area
         st = ttk.Style(left)
         try:
@@ -465,7 +478,7 @@ class MockPage:
         except tk.TclError:
             pass
         gnb = self.groups = ttk.Notebook(left, style='Mock.TNotebook')
-        gnb.grid(row=6, column=0, columnspan=3, sticky='nsew', pady=(2, 0))
+        gnb.grid(row=7, column=0, columnspan=3, sticky='nsew', pady=(2, 0))
         for seq in ('<MouseWheel>', '<Button-4>', '<Button-5>'):   # Tk 9: the wheel over the tabs switched the
             gnb.bind(seq, lambda _e: 'break')                       # group (tester: DR -> Auras)
         self.ov, self.pre, self.err, self.src = {}, {}, {}, {}
@@ -527,12 +540,112 @@ class MockPage:
                        and _state.__setitem__('snap', self.snapshot()), add='+')
 
     def key(self):
-        return self.labels.get(self.preset.get(), 'mock_high')
+        label = self.preset.get()
+        if label in self.personal:
+            return self.personal[label]['base']
+        return self.labels.get(label, 'mock_high')
+
+    def _reload_presets(self):
+        import mxl_profile
+
+        profile = mxl_profile.active()
+        self.preset_path = Path(profile['root']) / 'mock-presets.json' if profile else None
+        try:
+            entries = json.loads(self.preset_path.read_text(encoding='utf-8')) if self.preset_path else {}
+        except (OSError, ValueError, RecursionError):
+            entries = {}
+        self.personal = {}
+        if isinstance(entries, dict):
+            for label, entry in entries.items():
+                if not label.strip() or label in self.labels or not isinstance(entry, dict):
+                    continue
+                base, fields, touched = (entry.get(k) for k in ('base', 'ov', 'touched'))
+                if (isinstance(base, str) and base in M.PRESETS
+                        and isinstance(entry.get('name'), str) and type(entry.get('read_only')) is bool
+                        and isinstance(fields, dict) and isinstance(touched, list)
+                        and all(isinstance(k, str) and k in fields for k in touched)
+                        and all((type(fields[k]) is bool if M.FIELD_KIND[k] == 'bool'
+                                 else isinstance(fields[k], str)) for k in fields.keys() & M.FIELD_KIND.keys())):
+                    self.personal[label] = entry
+        self.preset_combo.configure(values=[*self.labels, *self.personal])
+
+    def _write_presets(self, entries):
+        temporary = None
+        try:
+            self.preset_path.parent.mkdir(parents=True, exist_ok=True)
+            with NamedTemporaryFile(mode='w', encoding='utf-8', dir=self.preset_path.parent,
+                                    delete=False) as stream:
+                temporary = Path(stream.name)
+                json.dump(entries, stream, indent=2)
+            temporary.replace(self.preset_path)
+        except OSError as error:
+            self._show_errors({'': str(error)})
+            return False
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
+        self._reload_presets()
+        return True
+
+    def save_preset(self, from_character=False):
+        if self.preset_path is None:
+            return
+        snap = self.snapshot()
+        if snap is None:
+            return
+        title = (T('mock.preset.save_char', 'Save character as preset...') if from_character
+                 else T('mock.preset.save', 'Save as preset...'))
+        if from_character:
+            from mxl_char import CharError
+
+            try:
+                _, ch = self._character(live=True)
+                if ch is None:
+                    return
+                fields = M.character_preset_fields(ch)
+            except (OSError, ValueError, CharError) as error:
+                messagebox.showerror(title, str(error), parent=self.host)
+                return
+            snap['ov'].update({k: str(v) if type(v) is not bool else v for k, v in fields.items()})
+            snap['touched'].update(fields)
+        label = (simpledialog.askstring(title, T('mock.preset.name', 'Preset name:'),
+                                        parent=self.host) or '').strip()
+        if not label:
+            return
+        self._reload_presets()
+        if label in self.labels:
+            messagebox.showerror(title, T('mock.preset.builtin', 'That name belongs to a built-in preset.'),
+                                 parent=self.host)
+            return
+        if label in self.personal and not messagebox.askyesno(
+                title, T('mock.preset.replace', 'Replace the saved preset “{name}”?', name=label), parent=self.host):
+            return
+        entry = dict(base=snap['base'], name=snap['name'], read_only=snap['read_only'],
+                     ov=snap['ov'], touched=sorted(snap['touched']))
+        if self._write_presets({**self.personal, label: entry}):
+            self.preset.set(label)
+            self._preset_changed()
+            if from_character:
+                self.nb.select(0)
+
+    def delete_preset(self):
+        label = self.preset.get()
+        self._reload_presets()
+        if label not in self.personal:
+            return
+        title = T('mock.preset.delete', 'Delete preset')
+        if messagebox.askyesno(title, T('mock.preset.confirm_delete', 'Delete “{name}”?', name=label),
+                               parent=self.host):
+            entries = dict(self.personal)
+            del entries[label]
+            if self._write_presets(entries):
+                self.preset.set(M.PRESETS['mock_high']['label'])
+                self._preset_changed()
 
     def snapshot(self):
         """The user's inputs, so a rebuilt page (the Hero Editor window of another character) keeps them."""
         try:
-            return dict(preset=self.preset.get(), name=self.name.get(), read_only=self.read_only.get(),
+            return dict(preset=self.preset.get(), base=self.key(), name=self.name.get(), read_only=self.read_only.get(),
                         ov={k: v.get() for k, v in self.ov.items()}, touched=set(self.touched),
                         last=getattr(self, 'last', None))
         except (tk.TclError, AttributeError):
@@ -542,24 +655,26 @@ class MockPage:
         if not snap:
             return
         try:
-            self.preset.set(snap['preset'])
+            label = snap['preset']
+            if label not in self.labels and label not in self.personal:
+                label = M.PRESETS[snap.get('base', 'mock_high')]['label']
+            self.preset.set(label)
             self._preset_changed()
-            self._filling = True
-            try:
-                for k, val in snap['ov'].items():
-                    if k in self.ov:
-                        self.ov[k].set(val)
-            finally:
-                self._filling = False
-            self.touched = set(snap['touched'])
-            self.name.set(snap['name'])
-            self.read_only.set(snap['read_only'])
+            self._apply_snapshot(snap)
+            self.check()
             self.last = snap['last']
         except (tk.TclError, KeyError, AttributeError):
             pass
 
+    def _apply_snapshot(self, snap):
+        self._fill(snap['ov'], self.ov.keys() & snap['ov'].keys(), why='reset')
+        self.touched = self.ov.keys() & set(snap['touched'])
+        self.name.set(snap['name'])
+        self.read_only.set(snap['read_only'])
+
     def _preset_changed(self):
         p = M.PRESETS[self.key()]
+        self.delete_btn.configure(state='normal' if self.preset.get() in self.personal else 'disabled')
         self.note.configure(text=p.get('note', ''))
         cur = self.name.get()
         if not cur or cur == getattr(self, '_auto_name', None) or cur == 'MockHigh':
@@ -656,6 +771,9 @@ class MockPage:
             return
         self.touched.clear()
         self._fill(self.pre, self.ov, why='reset')
+        personal = self.personal.get(self.preset.get())
+        if personal is not None:
+            self._apply_snapshot(personal)
         self.check()
 
     def form(self):
@@ -777,6 +895,10 @@ class MockPage:
         rb = ttk.Combobox(top, textvariable=self.role, values=list(M.CLONE_PROFILE), state='readonly', width=6)
         rb.pack(side='left')
         rb.bind('<<ComboboxSelected>>', lambda e: self.analyze(keep_side=True))
+        self.save_character_btn = ttk.Button(
+            top, text=T('mock.preset.save_char', 'Save character as preset...'),
+            command=lambda: self.save_preset(from_character=True), state='disabled')
+        self.save_character_btn.pack(side='right', padx=4)
         self.who = ttk.Label(top, text='')
         self.who.pack(side='left', padx=4)
         self.target_note = ttk.Label(top, text='')
@@ -785,7 +907,7 @@ class MockPage:
         self.ana.frame.grid(row=1, column=0, sticky='nsew')
         self.tree = self.ana.tree
 
-    def _character(self):
+    def _character(self, live=False):
         try:
             path = self.app.character_file()
         except Exception:
@@ -793,9 +915,16 @@ class MockPage:
         if not path or not os.path.isfile(path):
             return None, None
         import mxl_char
+        if live:
+            import mxl_tabs
+
+            ch = getattr(mxl_tabs.built_owner('Character'), 'ch', None)
+            if ch is not None and os.path.abspath(ch.path) == os.path.abspath(path):
+                return path, ch
         return path, mxl_char.Character(path, self.app.data)
 
     def analyze(self, keep_side=False):
+        self.save_character_btn.configure(state='disabled')
         try:
             path, ch = self._character()
         except Exception as e:
@@ -804,6 +933,7 @@ class MockPage:
         if ch is None:
             self.who.configure(text=T('mock.nochar', 'no character loaded'))
             return None
+        self.save_character_btn.configure(state='normal')
         m = M.model_from_character(ch)
         side = self.ana.side.get() if keep_side else M.sides(m)[0]
         self.who.configure(text=f'{ch.name} ({os.path.basename(path)})')

@@ -155,4 +155,65 @@ def mana_ranges_follow_the_tk():
     mxl_mock_gui.set_mode(False)
     T.pump(3)
 
+@T.test
+def personal_presets_round_trip():
+    if not AVAILABLE:
+        T.skip('no 1.14d game data or sample character')
+    import json
+    from unittest.mock import patch
+    import mxl_mock as M
+    import mxl_mock_gui as MG
+    import mxl_profile
+
+    cw = T.chartab()
+    MG.set_mode(True)
+    page = MG._state['page']
+    page.preset.set(M.PRESETS['balance_switch']['label'])
+    page._preset_changed()
+    page.ov['ias'].set('-100')
+    page.name.set('PresetTest')
+    page.read_only.set(True)
+    T.check(page.check() is not None, 'valid edited plan')
+    expected = page.over.copy()
+    with patch.object(MG.simpledialog, 'askstring', return_value='My preset'):
+        page.save_preset()
+    path = page.preset_path
+    T.eq(path.parent, Path(mxl_profile.active()['root']), 'active profile settings directory')
+    entries = json.loads(path.read_text(encoding='utf-8'))
+    path.write_text(json.dumps({**entries, 'Invalid preset': {'base': []}}), encoding='utf-8')
+
+    MG.set_mode(False)
+    MG.set_mode(True)
+    page = MG._state['page']
+    T.eq(tuple(page.preset_combo['values']), (*page.labels, 'My preset'), 'built-ins then valid saved presets')
+    page.preset.set(M.PRESETS['mock_high']['label'])
+    page._preset_changed()
+    page.preset.set('My preset')
+    page.preset_combo.event_generate('<<ComboboxSelected>>')
+    T.eq(page.key(), 'balance_switch', 'personal preset keeps its built-in base')
+    T.eq(page.over, expected, 'loaded preset produces the same generation overrides')
+    T.eq((page.name.get(), page.read_only.get()), ('PresetTest', True), 'name and save setting restored')
+    page.ov['ias'].set('-90')
+    page.reset_fields()
+    T.eq(page.ov['ias'].get(), '-100', 'reset restores personal preset')
+
+    with patch.object(MG.messagebox, 'askyesno', return_value=True):
+        page.delete_btn.invoke()
+    T.eq(tuple(page.preset_combo['values']), tuple(page.labels), 'deleted preset disappears')
+    T.eq(json.loads(path.read_text(encoding='utf-8')), {}, 'deletion persisted')
+
+    page.analyze()
+    with patch.object(MG.simpledialog, 'askstring', return_value='From character'):
+        page.save_character_btn.invoke()
+    T.eq(page.preset.get(), 'From character', 'character preset selected')
+    T.eq(page.ov['cls'].get(), M.CLASSES[cw.ch.cls], 'character class copied')
+    T.eq(page.ov['level'].get(), str(cw.ch.level), 'character level copied')
+    _, ch = page._character(live=True)
+    stats = M.totals(M.model_from_character(ch))['T']
+    T.eq(page.ov['ias'].get(), str(stats.get(93, 0)), 'active character stat copied')
+    with patch.object(MG.messagebox, 'askyesno', return_value=True):
+        page.delete_btn.invoke()
+    MG.set_mode(False)
+    MG._state.pop('snap', None)
+
 T.main(globals())
