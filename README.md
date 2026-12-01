@@ -156,7 +156,7 @@ report what you find.
   and every tab and page opens in both looks at 1280x720 and 800x600.
 
 ## Install
-Download the latest build from the **[Releases page](https://git.wyrd.games/oroborius/capybara-editor-v2/releases)**
+Download the latest build from the **[Releases page](https://github.com/Oroborius/capybara-editor-v2/releases)**
 (or build it yourself, see [Building](#building)).
 
 **Linux**: download `MXL_Capybara_Editor_V2-x86_64.AppImage`, make it executable (`chmod +x`) and run it. Settings and the log are
