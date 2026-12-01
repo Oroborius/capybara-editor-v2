@@ -19,6 +19,7 @@ import random
 import struct
 import time
 from fractions import Fraction
+from functools import lru_cache
 
 ROLL = 8388607                      # 2^23 - 1: the signed 32-bit fixed-point (8 fraction bits) roll point
 PVP = Fraction(17, 100)             # PvP damage penalty
@@ -78,6 +79,16 @@ def _bin_rows(folder, name):
     n = struct.unpack_from('<I', b)[0]
     rs = (len(b) - 4) // n
     return [b[4 + i * rs:4 + (i + 1) * rs] for i in range(n)]
+
+
+@lru_cache(maxsize=8)
+def _armor_minimums(folder):
+    """Base minimum defense by four-character item code from 1.14d armor.bin."""
+    try:
+        return {row[128:132].decode('latin1'): struct.unpack_from('<i', row, 0xCC)[0]
+                for row in _bin_rows(folder, 'armor')}
+    except (OSError, ZeroDivisionError, struct.error) as exc:
+        raise PlanError('The selected Diablo II folder’s armor table could not be read') from exc
 
 
 def shield_table(folder=None):
@@ -245,6 +256,7 @@ FLAG_IDENTIFIED, FLAG_SOCKETED, FLAG_EAR = 0x10, 0x800, 0x10000
 FLAG_SIMPLE, FLAG_ETHEREAL, FLAG_PERSONALIZED, FLAG_RUNEWORD = 0x200000, 0x400000, 0x1000000, 0x4000000
 FLAG_ALWAYS = 0x800000              # set on every item of the samples
 ITEM_VERSION = 100                  # the reference mocks' item version field (10 bits)
+DEFENSE_SAVE_ADD = 10               # vanilla ItemStatCost armorclass save offset
 
 
 class CodecError(Exception):
@@ -448,7 +460,7 @@ def encode_item(r, isc=_vanilla_isc, base=_vanilla_base):
     bw.write(1, r.get('realm_bit', 0))
     kind, stack = base(code)
     if kind == 'armor':
-        bw.write(11, r.get('defense_raw', 10))
+        bw.write(11, r.get('defense_raw', DEFENSE_SAVE_ADD))
     if kind in ('armor', 'weapons'):
         bw.write(8, r.get('max_durability', 0))
         if r.get('max_durability'):
@@ -1655,6 +1667,7 @@ class PUnit:
         self.body, self.code, self.set_id, self.parent, self.side = body, code, set_id, parent, side
         self.slots = [Slot(self, i) for i in range(nlists)]
         self.socketed = False
+        self.ethereal = False
         self.ith = False
         self.stash = False
 
@@ -2468,6 +2481,7 @@ def _switch(P, switch_mana):
     group = [sh] + [u for u in P['units'] if u.parent is sh]
     copy = PUnit('gear', "shield'", 6, sh.role, 12, sh.code, sh.set_id, side='B')
     copy.socketed = sh.socketed
+    copy.ethereal = sh.ethereal
     copies = [copy]
     for u in group[1:]:
         copies.append(PUnit('jewel', u.name + "'", 2, u.role, parent=copy, side='B'))
@@ -2720,17 +2734,28 @@ def _item_records(P):
     rng = random.Random(P['rng_seed'])
     out = []
     units = P['units']
+    folder = getattr(_DATA, 'folder', None) or _data_folder()
+    if not folder:
+        raise PlanError('Select a Diablo II 1.14d game folder to read base armor defense')
+    minimums = _armor_minimums(folder)
     for u in units:
         if u.kind != 'gear':
             continue
         kids = [k for k in units if k.parent is u]
         f = FLAG_IDENTIFIED | FLAG_ALWAYS | (FLAG_SOCKETED if kids else 0) | (FLAG_RUNEWORD if u.ith else 0)
+        if u.ethereal:
+            f |= FLAG_ETHEREAL
         rec = dict(flags=f, version=ITEM_VERSION, location=1, equipped=u.body, x=0, y=0, panel=0, code=u.code,
                    socketed_count=len(kids), id=rng.getrandbits(32), ilvl=90, quality=5, image=None,
-                   auto_affix=None, set_unique_id=u.set_id, realm_bit=0, defense_raw=10, max_durability=0,
+                   auto_affix=None, set_unique_id=u.set_id, realm_bit=0, max_durability=0,
                    sockets=socket_field(u.code) or 0, set_mask=31,
                    lists=[([(194, None, MAX_SOCKETS - (socket_field(u.code) or 0))] if kids else []) + u.slots[0].lines],
                    set_lists=[s.lines for s in u.slots[1:6]])
+        if _vanilla_base(u.code)[0] == 'armor':
+            if u.code not in minimums:
+                raise PlanError(f'{u.code.strip()}: no minimum defense in the selected armor table')
+            defense = minimums[u.code]
+            rec['defense_raw'] = (defense * 3 // 2 if f & FLAG_ETHEREAL else defense) + DEFENSE_SAVE_ADD
         if u.ith:                       # nondescript runeword: flag set, id 0xFFFF, empty runeword list
             rec.update(runeword_id=0xFFFF, rw_list=[])
         grp = [rec]

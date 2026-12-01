@@ -687,6 +687,37 @@ def every_preset_has_every_clone_category():
 
 
 @T.test
+def generated_armor_uses_base_minimum_defense_in_legit_reader():
+    E = engine()
+    import mxl_legit
+
+    M = E.M
+    validator = mxl_legit._validator()
+    raw, plan = M.generate('balance_switch', 'ArmorRoll', shield='bsh ')
+    path = os.path.join(E.saves, 'ArmorRoll.d2s')
+
+    def check_defense(save, ethereal=False):
+        with open(path, 'wb') as f:
+            f.write(save)
+        armor = [item for item in validator.parse(path).items if item.defense is not None]
+        T.eq(sorted(item.code for item in armor), ['bsh', 'bsh', 'ghm', 'gth', 'hbl', 'hbt', 'hgl'],
+             'the validator reads all armor, including both shield slots')
+        for item in armor:
+            minimum = int(validator.bases[item.code][1]['minac'])
+            is_ethereal = ethereal and item.code == 'gth'
+            T.eq(bool(item.flags & M.FLAG_ETHEREAL), is_ethereal, f'{item.code} ethereal flag')
+            T.eq(item.defense, minimum * 3 // 2 if is_ethereal else minimum,
+                 f'{item.code} stores its table minimum')
+        findings = mxl_legit.check_character(save)
+        T.eq([f for f in findings if f.rule in ('defense', 'unreadable')], [],
+             'Legit reads the character and accepts the base defense range')
+
+    check_defense(raw)
+    plan['U']['armor'].ethereal = True
+    check_defense(M.build(plan), ethereal=True)
+
+
+@T.test
 def switch_resistance_round_trips_both_weapon_sets():
     E = engine()
     M = E.M
