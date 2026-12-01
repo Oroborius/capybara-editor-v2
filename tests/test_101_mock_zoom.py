@@ -226,5 +226,53 @@ def personal_presets_round_trip():
         T.eq(str(page.load_btn['state']), 'disabled', 'greyed out with no character')
     MG.set_mode(False)
     MG._state.pop('snap', None)
+@T.test
+def weapon_base_sorted_with_letter_jump():
+    import mxl_mock_gui as MG
+    L = ['zzz Zebra Axe', 'abc apple Club', 'crs Crystal Sword', 'bcd Bone Wand', 'xyz Crown']
+    T.eq(MG.sort_labels(L), ['abc apple Club', 'bcd Bone Wand', 'xyz Crown', 'crs Crystal Sword', 'zzz Zebra Axe'],
+         'sorted by displayed name, case-insensitive')
+    S = MG.sort_labels(L)
+    T.eq(MG.next_match(S, 0, 'c'), 2, 'c jumps to the next C entry')
+    T.eq(MG.next_match(S, 2, 'C'), 3, 'and the next one, any case')
+    T.eq(MG.next_match(S, 3, 'c'), 2, 'wraps round to the first C entry')
+    T.eq(MG.next_match(S, 4, 'a'), 0, 'wraps from the end')
+    T.eq(MG.next_match(S, 0, 'a'), 0, 'a lone match stays put')
+    T.eq(MG.next_match(S, 0, 'q'), None, 'no match')
+    if not AVAILABLE:
+        T.skip('no 1.14d game data or sample character')
+    import mxl_mock as M
+    T.chartab()
+    MG.set_mode(True)
+    page = MG._state['page']
+    cb = page.dyn_choice['weapon_base'][0]
+    page.nb.select(0)
+    page.groups.select(page.field_tab['weapon_base'])
+    page.host.update()
+    vals = list(cb['values'])
+    names = [v.split(None, 1)[-1].casefold() for v in vals]
+    T.eq(names, sorted(names), 'the weapon combobox is sorted by name')
+    cb.set(vals[0])
+    cb.focus_force()
+    cb.update()
+    ch = names[1][0]
+    nxt = MG.next_match(vals, 0, ch)
+    cb.event_generate('<KeyPress>', keysym=ch)
+    cb.update()
+    T.eq(cb.get(), vals[nxt], 'a letter on the closed combobox changes the selection')
+    cb.set(vals[0])
+    cb.tk.call('ttk::combobox::Post', str(cb))      # runs the postcommand: the list now has the key binding
+    cb.update()
+    lb = str(cb.tk.call('ttk::combobox::PopdownWindow', str(cb))) + '.f.l'
+    cb.tk.call(lb, 'selection', 'clear', 0, 'end')
+    cb.tk.call(lb, 'selection', 'set', 0)
+    cb.tk.call('focus', '-force', lb)
+    cb.tk.call('event', 'generate', lb, '<KeyPress>', '-keysym', ch)
+    cb.update()
+    T.eq(tuple(int(i) for i in cb.tk.call(lb, 'curselection')), (nxt,), 'a letter in the open list moves the highlight')
+    cb.tk.call('ttk::combobox::Unpost', str(cb))
+    MG.set_mode(False)
+    MG._state.pop('snap', None)
+
 
 T.main(globals())

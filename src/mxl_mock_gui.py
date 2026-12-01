@@ -27,6 +27,77 @@ COLORS = {M.GOOD: '#3fa34d', M.WARN: '#d9a520', M.BAD: '#e0524a', M.INFO: ''}
 _state = {'app': None, 'var': None, 'button': None, 'page': None, 'lvar': None, 'lbutton': None, 'llabel': None}
 
 
+def sort_labels(labels):
+    """Form labels 'crs Crystal Sword' sorted by the displayed name (the words after the code), case-insensitive."""
+    def key(label):
+        parts = str(label).split(None, 1)
+        return ((parts[1] if len(parts) > 1 else parts[0] if parts else '').casefold(), str(label).casefold())
+    return sorted(labels, key=key)
+
+
+def _label_name(label):
+    parts = str(label).split(None, 1)
+    return parts[1] if len(parts) > 1 else str(label)
+
+
+def next_match(labels, current, char):
+    """Index of the next label whose displayed name starts with char, searching after `current` (-1 = none) and
+    wrapping round (the current one last); None when no name starts with it."""
+    c = str(char or '').casefold()
+    n = len(labels)
+    if not c or not n:
+        return None
+    for step in range(1, n + 1):
+        i = (current + step) % n
+        if _label_name(labels[i]).casefold().startswith(c):
+            return i
+    return None
+
+
+def letter_jump(combo):
+    """A letter key on a readonly Combobox selects the next entry starting with it; in its open dropdown it moves
+    the highlight there (cycling, wrapping)."""
+    def values():
+        return list(combo.cget('values'))
+
+    def pick(event):
+        if not event.char or not event.char.isprintable() or event.char.isspace():
+            return None
+        labels = values()
+        i = next_match(labels, combo.current(), event.char)
+        if i is not None:
+            combo.current(i)
+            combo.event_generate('<<ComboboxSelected>>')
+        return 'break'
+
+    def pick_list(lb, char):
+        if not char or not char.isprintable() or char.isspace():
+            return None
+        call = combo.tk.call
+        labels = list(call(lb, 'get', 0, 'end'))
+        sel = call(lb, 'curselection')
+        i = next_match(labels, int(sel[0]) if sel else -1, char)
+        if i is not None:
+            call(lb, 'selection', 'clear', 0, 'end')
+            call(lb, 'selection', 'set', i)
+            call(lb, 'activate', i)
+            call(lb, 'see', i)
+        return 'break'
+
+    def posting():
+        try:
+            lb = str(combo.tk.call('ttk::combobox::PopdownWindow', str(combo))) + '.f.l'
+            if not getattr(combo, '_letter_jump_bound', False):
+                combo._letter_jump_bound = True
+                cmd = combo.register(lambda char, lb=lb: pick_list(lb, char))
+                combo.tk.call('bind', lb, '<KeyPress>', cmd + ' %A')
+        except tk.TclError:
+            pass
+
+    combo.bind('<KeyPress>', pick, add='+')
+    combo.configure(postcommand=posting)
+
+
 def _setting(default=False):
     try:
         import settings
@@ -511,11 +582,15 @@ class MockPage:
                     ttk.Label(box, text=T(f'mock.f.{k}', lab)).grid(row=i, column=0, sticky='w')
                     v = tk.StringVar()
                     if kind == 'choice':
+                        if k == 'weapon_base':          # sorted by the shown name, letter keys jump
+                            extra = (lambda f: lambda *a, **kw: sort_labels(f(*a, **kw)))(extra)
                         vals = extra(data=getattr(self.app, 'data', None)) if callable(extra) else extra
                         w = ttk.Combobox(box, textvariable=v, values=list(vals), state='readonly',
                                          width=22 if callable(extra) else 9)
                         if callable(extra):                 # e.g. the shield bases: per class, from the tables
                             self.dyn_choice[k] = (w, extra)
+                        if k == 'weapon_base':
+                            letter_jump(w)
                     else:
                         w = ttk.Spinbox(box, textvariable=v, from_=extra[0], to=extra[1], increment=1, width=9)
                         _wheel_scrolls_page(w, sc)
