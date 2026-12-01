@@ -687,6 +687,43 @@ def every_preset_has_every_clone_category():
 
 
 @T.test
+def switch_resistance_round_trips_both_weapon_sets():
+    E = engine()
+    M = E.M
+    pre = M.prefill('balance_switch')
+    targets = dict(res_cold_b=-100, res_fire_b=95, res_light_b=0, res_poison_b=-37)
+    T.eq(M.edited({k: str(v) for k, v in targets.items()}, pre), targets,
+         'blank defaults allow an explicit zero')
+    raw, plan = M.generate('balance_switch', 'ResSwap', **targets)
+    path = os.path.join(E.saves, 'ResSwap.d2s')
+    with open(path, 'wb') as f:
+        f.write(raw)
+    reopened = M.model_from_character(E.MC.Character(path, E.data))
+    preview = M.model_from_plan(plan)
+    baseline = M.model_from_plan(M.plan('balance_switch'))
+    for name, flat, _, per_level in M.RESISTANCES:
+        label = M.ELEMENT_LABELS[name] + ' resistance'
+        target = targets[M.SWITCH_RES_KEYS[name]]
+        for model in (preview, reopened):
+            stat = M.totals(model, 'B')['T']
+            T.eq(M.element_res_total(stat.get(flat, 0), stat.get(per_level, 0), model['level']),
+                 target, f'set II raw {name} reaches the exact target')
+            row = next(row for row in M.summary_rows(model, 'B') if row[1] == label)
+            T.eq(row[2], f'{target}% in Hell', f'set II shows {name}')
+            checks = M.analyze(model, 'B', targets=M.defense_targets(plan))['checks']
+            check = next(check for check in checks if check[0] == 'target_' + M.SWITCH_RES_KEYS[name])
+            T.eq(check[-1], M.GOOD, f'set II checks its own {name} target')
+            before, after = (next(row for row in M.summary_rows(m, 'A') if row[1] == label)
+                             for m in (baseline, model))
+            T.eq(before, after, f'set I keeps its effective {name} resistance')
+    for value in ('-101', '96'):
+        _, _, _, errors = M.validate('balance_switch', {'res_cold_b': value}, pre)
+        T.check('res_cold_b' in errors, 'an out-of-range resistance is rejected')
+    _, _, _, errors = M.validate('mock_high', {'res_cold_b': '0'}, M.prefill('mock_high'))
+    T.check('res_cold_b' in errors, 'an explicit target needs a switch')
+
+
+@T.test
 def aura_switch_round_trips_both_weapon_sets():
     E = engine()
     M = E.M

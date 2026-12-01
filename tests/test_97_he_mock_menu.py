@@ -441,4 +441,45 @@ def mock_switch_tunes_regen_for_each_saved_weapon_set():
         MG.set_mode(False)
 
 
+@T.test
+def mock_switch_resistances_show_in_preview_and_reopened_save():
+    if not AVAILABLE:
+        T.skip('no 1.14d game data or sample character')
+    import mxl_char
+    import mxl_mock as M
+    import mxl_mock_gui as MG
+
+    T.chartab()
+    MG.set_mode(True)
+    T.pump(5)
+    page = MG._state['page']
+    try:
+        page.preset.set(M.PRESETS['balance_switch']['label'])
+        page.reset_fields()
+        for name, target in zip(M.SWITCH_RES_KEYS, (-100, 95, 0, -37)):
+            key = M.SWITCH_RES_KEYS[name]
+            T.eq(page.groups.tab(page.field_tab[key], 'text'), 'NV / switch', 'the resistance field is in the switch group')
+            page.ov[key].set(str(target))
+        result = page.check()
+        T.check(result is not None, page.status.cget('text'))
+        raw, _ = result
+        path = SAVES / 'SwitchResist.d2s'
+        path.write_bytes(raw)
+        page._character = lambda: (str(path), mxl_char.Character(str(path), page.app.data))
+        page.analyze()
+        for panel in (page.summary, page.ana):
+            panel.side_btn['B'].invoke()
+            rows = {label: value for section, label, value, *_ in panel.rows() if section == 'Defenses'}
+            for element, target in zip(('Cold', 'Fire', 'Lightning', 'Poison'), (-100, 95, 0, -37)):
+                T.eq(rows.get(element + ' resistance'), f'{target}% in Hell', f'set II shows {element}')
+            panel.side_btn['A'].invoke()
+            T.check(any(label == 'Cold resistance' and value == '75% in Hell'
+                        for _, label, value, *_ in panel.rows()), 'set I keeps its cold resistance')
+    finally:
+        if '_character' in vars(page):
+            del page._character
+        page.reset_fields()
+        MG.set_mode(False)
+
+
 T.main(globals())

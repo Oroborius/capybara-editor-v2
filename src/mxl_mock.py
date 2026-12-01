@@ -176,7 +176,7 @@ VANILLA_ISC = {0: (8, 32, 0), 1: (7, 32, 0), 2: (7, 32, 0), 3: (7, 32, 0), 7: (9
                288: (22, 0, 0), 289: (22, 0, 0), 290: (22, 0, 0), 329: (9, 50, 0),
                330: (9, 50, 0), 331: (9, 50, 0),
                # the clones' other categories (vanilla ItemStatCost widths, read from the 1.14d tables)
-               35: (6, 0, 0), 40: (5, 0, 0), 42: (5, 0, 0), 44: (5, 0, 0), 67: (7, 30, 0), 68: (7, 30, 0),
+               35: (6, 0, 0), 40: (5, 0, 0), 42: (5, 0, 0), 44: (5, 0, 0), 46: (5, 0, 0), 67: (7, 30, 0), 68: (7, 30, 0),
                96: (7, 20, 0), 99: (7, 20, 0), 105: (7, 20, 0), 109: (9, 0, 0), 115: (1, 0, 0), 116: (7, 0, 0),
                141: (7, 0, 0), 143: (7, 0, 0), 145: (7, 0, 0), 146: (7, 0, 0), 149: (7, 0, 0), 153: (1, 0, 0),
                238: (5, 0, 0), 333: (8, 0, 0), 334: (8, 0, 0), 335: (8, 0, 0), 338: (7, 0, 0), 339: (7, 0, 0),
@@ -751,7 +751,7 @@ DR_PCT_CAP = 50                     # damage reduced % caps at 50
 # ---- the user's reference formulas (Thorns return, absorb need and fill, overheal-safe mana)
 THORNS_HIT = Fraction('1426063.19')  # the capped incoming hit the Thorns return is reckoned on
 HELL_RES = -100                      # Hell resistance penalty
-MAX_RES = 75                         # resist cap without +max resist
+MAX_RES, RES_HARD_CAP = 75, 95         # vanilla resistance cap before and after +max resistance
 ABS_TIME_MAX = 767                   # absorb by time per line: 10-bit min / max fields stored +256
 ABS_LVL_LINE = 63                    # absorb by character level line value (x clvl / 8)
 # Absorb by time in game (1.14d duels, 2026-11-22, Holy Freeze attacker ~25 a tick): a 767 line on an equipped
@@ -762,8 +762,11 @@ ABS_LVL_LINE = 63                    # absorb by character level line value (x c
 ABS_TIME_KINDS = ('gear', 'jewel', 'set')
 # per element: (name, flat res, max res, res / lvl, absorb / lvl, absorb by time)
 ELEMENTS = (('cold', 43, 44, 230, 234, 288), ('fire', 39, 40, 231, 235, 289), ('light', 41, 42, 232, 236, 290))
+RESISTANCES = tuple(row[:4] for row in ELEMENTS) + (('poison', 45, 46, 233),)
+SWITCH_RES_KEYS = {name: f'res_{name}_b' for name, *_ in RESISTANCES}
+
 PIERCE_STATS = {'cold': 335, 'fire': 333, 'light': 334}
-ELEMENT_LABELS = {'cold': 'Cold', 'fire': 'Fire', 'light': 'Lightning'}
+ELEMENT_LABELS = {'cold': 'Cold', 'fire': 'Fire', 'light': 'Lightning', 'poison': 'Poison'}
 
 
 def tk_ratio(tk):
@@ -1154,10 +1157,11 @@ def defense_targets(plan):
         targets['pierce_' + name] = o['pierce' if name == 'cold' else 'pierce_' + name]
         targets['res_' + name] = o['res_' + name]
         targets['abs_' + name] = o['abs_' + name] or o['absorb'].get(name, {}).get('need', 0)
+    targets.update((key, o[key]) for key in SWITCH_RES_KEYS.values() if o.get(key) is not None)
     return targets
 
 
-def defense_checks(stats, level, absorbs, targets):
+def defense_checks(stats, level, absorbs, targets, side=None):
     """Actual versus target on the selected weapon side."""
     def row(key, label, actual, suffix='', detail='', minimum=False):
         target = targets[key]
@@ -1172,9 +1176,17 @@ def defense_checks(stats, level, absorbs, targets):
         yield row('pierce_' + name, f'{label} pierce', stats.get(PIERCE_STATS[name], 0), '%')
         raw = element_res_total(stats.get(flat, 0), stats.get(rl, 0), level)
         effective = element_res(stats.get(flat, 0), stats.get(rl, 0), level, stats.get(mx, 0))
-        yield row('res_' + name, f'{label} resist', raw, '%', f' ({effective}% effective in Hell)', minimum=True)
+        if side != 'B' or SWITCH_RES_KEYS[name] not in targets:
+            yield row('res_' + name, f'{label} resist', raw, '%', f' ({effective}% effective in Hell)', minimum=True)
         total = absorbs.get(name, {}).get('total', 0)
         yield row('abs_' + name, f'{label} absorb', total, minimum=True)
+    if side == 'B':
+        for name, flat, cap, per_level in RESISTANCES:
+            key = SWITCH_RES_KEYS[name]
+            if key in targets:
+                effective = element_res(stats.get(flat, 0), stats.get(per_level, 0), level, stats.get(cap, 0))
+                yield row(key, f'{ELEMENT_LABELS[name]} resist', max(HELL_RES, min(RES_HARD_CAP, effective)),
+                          '%', ' in Hell')
 
 
 def open_wounds_damage_per_second(clvl, player_divisor=1):
@@ -1258,7 +1270,7 @@ def analyze(model, side=None, bo=False, energy=False, *, targets=None):
                                  total=lvl + tv.get(at, 0))
     ab = max([a['total'] for a in v['absorb'].values()] or [0])
     v['best_mana'] = best_mana(target_tk, ab) if ab else None
-    C = list(defense_checks(T, clvl, v['absorb'], targets)) if targets is not None else []
+    C = list(defense_checks(T, clvl, v['absorb'], targets, t['side'])) if targets is not None else []
 
     def add(key, label, text, status):
         C.append((key, label, text, status))
@@ -1938,6 +1950,14 @@ def plan(preset='mock_high', name='Mock', **over):
     """The whole character as data: units with their stat lists, header values, targets and the expected
     analyzer results. Raises PlanError when a target cannot be hit on the list budget."""
     o = options(preset, **over)
+    switch_res = {name: int(o[key]) for name, key in SWITCH_RES_KEYS.items() if o.get(key) is not None}
+    for name, target in switch_res.items():
+        key = SWITCH_RES_KEYS[name]
+        if not o['switch']:
+            raise PlanError('Enable the weapon switch to set its resistances', key=key)
+        if not HELL_RES <= target <= RES_HARD_CAP:
+            raise PlanError(f'Weapon set II resistance must be {HELL_RES}–{RES_HARD_CAP}', key=key)
+        o[key] = target
     # damage targets per aura source (user): the level + mastery that reach it with the fewest bits
     o['aura_mast'] = {}
     # one switch per aura ('<aura>_auto'): the level AND mastery that reach the damage per source with the fewest
@@ -2362,6 +2382,7 @@ def plan(preset='mock_high', name='Mock', **over):
         for gear, regen in ((original, rg), (copies, regen_b)):
             _switch_regen(gear, regen, shared_med, warmth,
                           manual=gear is original and (o['med'] is not None or o['regen'] is not None))
+        _switch_resistances(P, original, copies, switch_res)
         P['side_b']['regen'] = regen_b
         if rg['med']:
             expect_src[MEDITATION] = 1
@@ -2472,6 +2493,65 @@ def _switch(P, switch_mana):
     return copies
 
 
+def _switch_resistances(P, original, copies, targets):
+    if not targets:
+        return
+    # Flat resistance fits on the shield's magic list and on its socketed jewels. Large
+    # shared per-level stacks may also need to move onto set I to leave room for a low set II target.
+    slots_a = [s for u in original for s in u.slots]
+    slots_b = [s for u in copies for s in u.slots]
+    shared = [s for s in P['lists'] if s.unit.side is None and not s.unit.ith and not s.unit.stash]
+    level = P['o']['level']
+    for name, flat, cap, per_level in RESISTANCES:
+        if name not in targets:
+            continue
+        for s in slots_b:
+            s.lines = [line for line in s.lines if line[0] not in (flat, per_level)]
+        flat_slots = [s for s in slots_b if s.idx == 0 and s.ok(flat)]
+        base = totals(model_from_plan(P), 'B')['T']
+        flat_base, level_base = base.get(flat, 0), base.get(per_level, 0)
+        target = targets[name]
+        min_flat, max_flat = line_min(flat), line_max(flat)
+        # Move only enough shared points to bring the correction within the shield group's negative range.
+        level_limit = ((target - HELL_RES - flat_base - min_flat * len(flat_slots) + 1) * 8 - 1) // level
+        if per_level in VANILLA_ISC and level_base > level_limit:
+            left = level_base - max(0, level_limit)
+            room = iter(s for s in slots_a if s.ok(per_level))
+            for s in shared:
+                if not left:
+                    break
+                for idx, (sid, param, value) in enumerate(s.lines):
+                    if sid != per_level:
+                        continue
+                    removed = min(left, value)
+                    dest = next(room, None)
+                    if dest is not None:
+                        dest.add(sid, removed)
+                    # A very large stack can exceed the shield's list budget. Keep
+                    # the set I stack that fits and free the rest for the set II target.
+                    if removed == value:
+                        del s.lines[idx]
+                    else:
+                        s.lines[idx] = (sid, param, value - removed)
+                    left -= removed
+                    level_base -= removed
+                    break
+        delta = target - element_res_total(flat_base, level_base, level)
+        if not min_flat * len(flat_slots) <= delta <= max_flat * len(flat_slots):
+            raise PlanError('Weapon set II shield has too few lists for this resistance target',
+                            key=SWITCH_RES_KEYS[name])
+        sign = -1 if delta < 0 else 1
+        for s, value in zip(flat_slots, split(abs(delta), -min_flat if delta < 0 else max_flat)):
+            s.add(flat, sign * value)
+        cap_bonus = target - MAX_RES - base.get(cap, 0)
+        if cap_bonus > 0:
+            slot = next((s for s in slots_b if s.idx == 0 and s.ok(cap)), None)
+            if slot is None:
+                raise PlanError('Weapon set II shield has no room to raise the resistance cap',
+                                key=SWITCH_RES_KEYS[name])
+            slot.add(cap, cap_bonus)
+
+
 def _switch_regen(gear, regen, shared_med, warmth, *, manual):
     """Fit one set's remaining Meditation levels and regen into its shield group."""
     slots = [s for u in gear for s in u.slots]
@@ -2562,7 +2642,8 @@ def _fill_absorb(P):
     # the role's bulk (clone profile): replenish life (reference funky: on every list), a Host resist by level
     rep = [BULK_REPLENISH] if o['replenish'] else []
     bulk = (list(BULK_HOST_RES) if o['position'] == 'Host' else []) + rep
-    steps = [(s, sid, v) for sid, v in bulk for s in order]
+    tuned = {sid for name, _, _, sid in RESISTANCES if o.get(SWITCH_RES_KEYS[name]) is not None}
+    steps = [(s, sid, v) for sid, v in bulk for s in order if sid not in tuned or s.unit.side == 'A']
     room = (budget - len(build(P))) * 8
     added = []
     for s, sid, v in steps:
@@ -2983,6 +3064,10 @@ def summary_rows(model, side=None, bo=False, role=None):
                      tuple((g, ', '.join(x)) for g, _, x in groups)))
     rows.extend(aura_switch_rows(model))
     lvl = model['level']
+    for name, flat, cap, per_level in RESISTANCES:
+        effective = element_res(t['T'].get(flat, 0), t['T'].get(per_level, 0), lvl, t['T'].get(cap, 0))
+        rows.append(('Defenses', f'{ELEMENT_LABELS[name]} resistance',
+                     f'{max(HELL_RES, min(RES_HARD_CAP, effective))}% in Hell', INFO))
     ct = category_totals(model, side)
     for cat, items in CATEGORIES:
         for key, label, ids in items:
@@ -3087,6 +3172,8 @@ FIELDS = (
     ('NV / switch', (('dopplezon', 'Dopplezon', 'bool', None), ('just_hit', 'Just Hit', 'bool', None),
                      ('holy_shield', 'Holy Shield', 'bool', None), ('switch', 'Weapon switch', 'choice', SWITCHES),
                      ('mana_b', 'Side B mana (with BO)', 'int', (0, 16777215)))
+     + tuple((key, f'Set II {ELEMENT_LABELS[name].lower()} resistance', 'int', (HELL_RES, RES_HARD_CAP))
+             for name, key in SWITCH_RES_KEYS.items())
      + tuple(field for aid, role in SWITCH_AURAS for field in (
          (role + '_shield_sources', f'{AURA_NAMES[aid]} sources on shield I', 'int', (0, JEWELS)),
          (role + '_level_b', f'{AURA_NAMES[aid]} level on set II', 'int', (0, UNCAPPED))))),
@@ -3169,6 +3256,10 @@ for _aid, _role in SWITCH_AURAS:
 _BOOL_KEYS = tuple(k for k, kind in FIELD_KIND.items() if kind == 'bool')
 
 
+HINTS.update({key: f'Hell resistance on weapon set II ({HELL_RES} to {RES_HARD_CAP}%). Leave blank to inherit.'
+              for key in SWITCH_RES_KEYS.values()})
+
+
 def prefill(preset='mock_high', **over):
     """The preset's actual values for every form field (the ones plan() solves taken from its plan)."""
     o = options(preset, **over)
@@ -3191,7 +3282,7 @@ def prefill(preset='mock_high', **over):
     for k in FIELD_KEYS:
         v = solved[k] if k in solved else o.get(k)
         kind = FIELD_KIND[k]
-        if k.endswith('_shield_sources') and v is None:
+        if v is None and (k.endswith('_shield_sources') or k in SWITCH_RES_KEYS.values()):
             out[k] = ''
         else:
             out[k] = bool(v) if kind == 'bool' else str(v) if kind == 'choice' else int(v or 0)
