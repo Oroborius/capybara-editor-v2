@@ -169,6 +169,89 @@ def shield_code(label):
     """The base code of a form label (its first word), e.g. 'tow 1-5 Tower Shield' -> 'tow '."""
     w = str(label or '').split()
     return (w[0][:4].ljust(4)) if w else SHIELD_DEFAULT
+
+
+WEAPON_DEFAULT, ARMOR_DEFAULT = 'crs ', 'gth '      # the plan's weapon / body armor bases; the form may pick another
+_GEAR_TAB = {}                       # (data folder, kind) -> {code: dict(cls, field, row, str, dex)}
+
+
+def _gear_chain(types, t, seen=()):
+    if not 0 <= t < len(types) or t in seen:
+        return []
+    out = [t]
+    for e in struct.unpack_from('<2h', types[t], 4):
+        out += _gear_chain(types, e, seen + (t,))
+    return out
+
+
+def gear_table(kind, folder=None):
+    """{code: dict(cls, field, row, str, dex)} of the bases the generator can put on slot 4 ('weapon': one-handed
+    melee weapons, spawnable) or body armor ('armor': item type tors, spawnable) from the folder's tables: the
+    class that may use it (itemtypes class along the Equiv chain; None = any), the socket field the save keeps
+    (gemsockets 0x138, at most the type's MaxSock40) and the strength / dexterity requirements. {} without tables."""
+    folder = folder or _data_folder()
+    if not folder:
+        return {}
+    if (folder, kind) in _GEAR_TAB:
+        return _GEAR_TAB[folder, kind]
+    out = {}
+    try:
+        types = _bin_rows(folder, 'itemtypes')
+        codes = [r[0:4].decode('latin1').strip() for r in types]
+        for i, r in enumerate(_bin_rows(folder, 'weapons' if kind == 'weapon' else 'armor')):
+            t = struct.unpack_from('<h', r, 0x11E)[0]
+            names = {codes[x] for x in _gear_chain(types, t)}
+            if kind == 'weapon':
+                ok = 'weap' in names and not names & {'miss', 'thro', 'shld'} and not r[0x11C]
+            else:
+                ok = 'tors' in names
+            if not ok or not r[0x133]:
+                continue
+            cls = next((types[x][0x21] for x in _gear_chain(types, t) if types[x][0x21] < len(CLASSES)), None)
+            code = r[128:132].decode('latin1')
+            out.setdefault(code, dict(cls=cls, row=i, str=struct.unpack_from('<H', r, 0x10A)[0],
+                                      dex=struct.unpack_from('<H', r, 0x10C)[0],
+                                      field=min(r[0x138], types[t][0x1C] if 0 <= t < len(types) else r[0x138])))
+    except (OSError, ValueError, ZeroDivisionError, IndexError, struct.error):
+        out = {}
+    _GEAR_TAB[folder, kind] = out
+    return out
+
+
+def gear_bases(kind, cls=1):
+    """[code] of the weapon / body armor bases a class may use, in the table's order."""
+    return [c for c, g in sorted(gear_table(kind).items(), key=lambda x: x[1]['row'])
+            if g['cls'] is None or g['cls'] == cls]
+
+
+def gear_label(kind, code):
+    name = _SHIELD_NAMES.get(code)
+    return code.strip() + (f' {name}' if name else '')
+
+
+def gear_choices(kind, cls=1, data=None):
+    """Form labels 'crs Crystal Sword' of the bases of that kind the class may use (just the default without tables)."""
+    default = WEAPON_DEFAULT if kind == 'weapon' else ARMOR_DEFAULT
+    codes = gear_bases(kind, cls) or [default]
+    if data is not None:
+        for c in codes:
+            try:
+                _SHIELD_NAMES[c] = data.base(c).name
+            except Exception:
+                pass
+    return tuple(gear_label(kind, c) for c in codes)
+
+
+def weapon_choices(cls=1, data=None):
+    return gear_choices('weapon', cls, data)
+
+
+def armor_choices(cls=1, data=None):
+    return gear_choices('armor', cls, data)
+
+
+def is_gear_base(code):
+    return code in gear_table('weapon') or code in gear_table('armor')
 # user (2026-11-20): the smite cap is 8388607 before any penalty / reduction; one point over rolls over and deals 1
 # (as bad as no damage), so the analyzer scores > 8388607 BAD. The in-game rounding is unverified (Equilibrium's
 # clone notes: 713029.5 PvP is ~113 PvM under our formula), so the generator aims SMITE_SLACK under the cap.
@@ -289,8 +372,10 @@ _KIND = {'ghm ': 'armor', 'gth ': 'armor', 'hgl ': 'armor', 'hbt ': 'armor', 'hb
 
 
 def _vanilla_base(code):
-    if code not in _KIND and is_shield(code):
+    if code not in _KIND and (is_shield(code) or code in gear_table('armor')):
         return 'armor', False
+    if code not in _KIND and code in gear_table('weapon'):
+        return 'weapons', False
     return _KIND[code], False
 
 
@@ -1590,7 +1675,7 @@ def socket_field(code):
     by the type's MaxSock40), else None (unknown base)."""
     if code in SOCKET_FIELD:
         return SOCKET_FIELD[code]
-    s = shield_table().get(code)
+    s = shield_table().get(code) or gear_table('weapon').get(code) or gear_table('armor').get(code)
     return s['field'] if s else None
 # the game only keeps as many socketed children as the item has sockets: the save field PLUS item_numsockets (194)
 # lines. Every reference mock writes 194 = 8 on the first list of each socketed item (amulet / rings: field 0-1);
@@ -1834,6 +1919,11 @@ def options(preset='mock_high', **over):
     o['shield'] = shield_code(o.get('shield')) if o.get('shield') else SHIELD_DEFAULT
     if o['shield'] != SHIELD_DEFAULT and o['shield'] not in {c for c, _a, _b in shield_bases(int(o['cls']))}:
         raise PlanError(f"shield {o['shield'].strip()}: not a shield {CLASSES[int(o['cls'])]} can use", key='shield')
+    for key, kind, default in (('weapon_base', 'weapon', WEAPON_DEFAULT), ('armor_base', 'armor', ARMOR_DEFAULT)):
+        o[key] = shield_code(o.get(key)) if o.get(key) else default
+        if o[key] != default and o[key] not in gear_bases(kind, int(o['cls'])):
+            raise PlanError(f"{kind} {o[key].strip()}: not a {'weapon' if kind == 'weapon' else 'body armor'} "
+                            f"{CLASSES[int(o['cls'])]} can use", key=key)
     for k in ('prayer', 'prayer_sources', 'oak', 'med', 'regen'):
         o.setdefault(k, None)                               # None: solved by plan()
     o.setdefault('deli_attack', 63)
@@ -2029,12 +2119,15 @@ def plan(preset='mock_high', name='Mock', **over):
             if o['tk'] == 30 and m < 2097153:
                 raise PlanError(f'{key} {m}: at TK30 skip the first negative band (the rolling zero 1048576 is '
                                 'a protective barrier): use 2097153-3145727', key=key)
-    rng = random.Random(f'{name}/{preset}/{sorted((k, str(v)) for k, v in o.items() if (k, v) != ("shield", SHIELD_DEFAULT))}')
+    _defaults = (("shield", SHIELD_DEFAULT), ("weapon_base", WEAPON_DEFAULT), ("armor_base", ARMOR_DEFAULT))
+    rng = random.Random(f'{name}/{preset}/{sorted((k, str(v)) for k, v in o.items() if (k, v) not in _defaults)}')
     units = []
     gear = list(GEAR) + ([WEAPON] if o['weapon'] else [])
     for role, body, code, sid, sock in gear:
         if role == 'shield':
             code = o['shield']                              # the form's base (Sigon's Guard on it, same lists)
+        elif role in ('weapon', 'armor'):
+            code = o[f'{role}_base']
         g = PUnit('gear', role, 6, 'cover', body, code, sid, side='A' if body in (4, 5) else None)
         g.ith = role == 'weapon' and bool(o['ith_weapon'])
         units.append(g)
@@ -2380,7 +2473,8 @@ def plan(preset='mock_high', name='Mock', **over):
     if o['weapon'] and o['dopplezon'] and not o['ith_weapon']:
         # Dopplezon morph: a weapon the character can wield blocks Smite; only a dex-bug weapon whose requirements
         # stay unmet (strength / dexterity below the base's) is allowed
-        rs, rd = WEAPON_REQ.get(WEAPON[2], (0, 0))
+        wb = gear_table('weapon').get(o['weapon_base'])
+        rs, rd = WEAPON_REQ.get(o['weapon_base']) or ((wb['str'], wb['dex']) if wb else (0, 0))
         dex = 1 + sum(v for u in units for sid, _p, v in (l for sl in u.slots for l in sl.lines) if sid == 2)
         strn = 1023 + sum(v for u in units for sid, _p, v in (l for sl in u.slots for l in sl.lines) if sid == 0)
         if not (dex < rd or strn < rs):
@@ -3175,6 +3269,8 @@ FIELDS = (
                 ('pierce_light', 'Lightning pierce %', 'int', (0, UNCAPPED)),
                 ('itd', 'Ignore target defense', 'bool', None),
                 ('weapon', 'Socketed weapon', 'bool', None),
+                ('weapon_base', 'Weapon base', 'choice', weapon_choices),
+                ('armor_base', 'Body armor base', 'choice', armor_choices),
                 ('ith_weapon', 'Ith weapon (vanishes, sources only)', 'bool', None))),
     ('Stun / Delirium', (('stun', 'Stun slider', 'int', (0, 100)), ('stun_pct', 'Stun % per line', 'int', (0, 100)),
                          ('stun_lvl', 'Stun level', 'int', (0, 63)),
@@ -3251,6 +3347,8 @@ HINTS = dict(tk='hard TK points 0-99 (default 31; 31: band 524288, 30: funky 104
              shield='the shield base Smite uses (its own min-max damage from the game tables); max smite sits at the '
                     'cap and the hits spread down by (max - min) x the Smite multiplier: Tower Shield 1-5 ~306 PvP, '
                     'a narrower base less. The base does not change the lists or the file size',
+             weapon_base='the one-handed weapon base (from the game tables; the class may use it) of the socketed weapon',
+             armor_base='the body armor base (from the game tables; the class may use it); its defense is the table minimum',
              smite_max='on: the max smite exactly at the cap (min lower by the shield spread); off: within 0.1% of the cap for the fewest bits',
              ow='Open Wounds chance on hit %; the Analyzer estimates bleed damage from character level',
              target_def='-% target defense (clones 254-1016)',
@@ -3298,6 +3396,7 @@ def prefill(preset='mock_high', **over):
                   enemy_aura='preset', switch=o['switch'] or 'none', mana_b=int(o.get('mana_b') or 0),
                   damage=int(o['damage']), thorns=P['o']['thorns'], barbs=P['o']['barbs'], dtm=P['o']['dtm'],
                   mana=P['o']['mana'], shield=shield_label(P['o']['shield']),
+                  weapon_base=gear_label('weapon', P['o']['weapon_base']), armor_base=gear_label('armor', P['o']['armor_base']),
                   hf_auto=P['o']['hf_auto'], hsk_auto=P['o']['hsk_auto'], hfire_auto=P['o']['hfire_auto'],
                   hf_mast_pct=P['o'].get('hf_mast_pct') or 0, hsk_mast_pct=P['o'].get('hsk_mast_pct') or 0,
                   hfire_mast_pct=P['o'].get('hfire_mast_pct') or 0)
@@ -3404,14 +3503,14 @@ def edited(fields, pre):
         if k not in fields:
             continue
         n = _parse(k, fields.get(k))
-        if n is None or n == pre[k]:
+        if n is None or n == pre[k] or (k in ('shield', 'weapon_base', 'armor_base') and shield_code(n) == shield_code(pre[k])):
             continue
         ex = FIELD_EXTRA[k]
         if FIELD_KIND[k] == 'int' and (n < ex[0] or (ex[1] != UNCAPPED and n > ex[1])):
             raise PlanError(f'{n} outside {ex[0]}-{ex[1]}' if ex[1] != UNCAPPED else f'{n} is below {ex[0]}', key=k)
         if k == 'cls':
             n = CLASSES.index(n) if n in CLASSES else 1
-        elif k == 'shield':
+        elif k in ('shield', 'weapon_base', 'armor_base'):
             n = shield_code(n)
         elif k == 'enemy_aura' and n == 'preset':
             continue

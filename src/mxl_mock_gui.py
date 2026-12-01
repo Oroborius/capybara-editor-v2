@@ -470,6 +470,10 @@ class MockPage:
         self.delete_btn = ttk.Button(presets, text=T('mock.preset.delete', 'Delete preset'),
                                      command=self.delete_preset)
         self.delete_btn.pack(side='left', padx=4)
+        self.load_btn = ttk.Button(presets, text=T('mock.preset.load_char', 'Load current character'),
+                                   command=self.load_character, state='disabled')
+        self.load_btn.pack(side='left')
+        presets.bind('<Map>', lambda e: self._refresh_load_btn())
         self._reload_presets()
         # the fields: one tab per group (tabs on the left side), each a scroll area
         st = ttk.Style(left)
@@ -627,6 +631,38 @@ class MockPage:
             self._preset_changed()
             if from_character:
                 self.nb.select(0)
+
+    def _refresh_load_btn(self):
+        try:
+            path = self.app.character_file()
+        except Exception:
+            path = None
+        try:
+            self.load_btn.configure(state='normal' if path and os.path.isfile(path) else 'disabled')
+        except tk.TclError:
+            pass
+
+    def load_character(self):
+        """Fill the generator fields from the open character (the fields 'Save character as preset' stores)."""
+        from mxl_char import CharError
+
+        title = T('mock.preset.load_char', 'Load current character')
+        try:
+            _, ch = self._character(live=True)
+            if ch is None:
+                self._refresh_load_btn()
+                return
+            fields = M.character_preset_fields(ch)
+        except (OSError, ValueError, CharError) as error:
+            messagebox.showerror(title, str(error), parent=self.host)
+            return
+        if 'cls' in fields:
+            self.ov['cls'].set(fields['cls'])
+            self._touch('cls')
+        keys = [k for k in fields if k in self.ov]
+        self._fill({k: (fields[k] if type(fields[k]) is bool else str(fields[k])) for k in keys}, keys, why='character')
+        self.touched.update(keys)
+        self.check()
 
     def delete_preset(self):
         label = self.preset.get()

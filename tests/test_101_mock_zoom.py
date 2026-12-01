@@ -213,6 +213,17 @@ def personal_presets_round_trip():
     T.eq(page.ov['ias'].get(), str(stats.get(93, 0)), 'active character stat copied')
     with patch.object(MG.messagebox, 'askyesno', return_value=True):
         page.delete_btn.invoke()
+    page.preset.set(M.PRESETS['mock_high']['label'])
+    page._preset_changed()
+    page._refresh_load_btn()
+    T.eq(str(page.load_btn['state']), 'normal', 'Load current character is enabled with a character open')
+    page.load_btn.invoke()
+    T.eq((page.ov['cls'].get(), page.ov['level'].get(), page.ov['ias'].get()),
+         (M.CLASSES[cw.ch.cls], str(cw.ch.level), str(stats.get(93, 0))), 'Load current character fills the fields')
+    T.check({'cls', 'level', 'ias'} <= page.touched, 'loaded fields count as typed')
+    with patch.object(page.app, 'character_file', return_value=None):
+        page._refresh_load_btn()
+        T.eq(str(page.load_btn['state']), 'disabled', 'greyed out with no character')
     MG.set_mode(False)
     MG._state.pop('snap', None)
 

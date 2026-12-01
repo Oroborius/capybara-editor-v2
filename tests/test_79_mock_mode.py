@@ -718,6 +718,48 @@ def generated_armor_uses_base_minimum_defense_in_legit_reader():
 
 
 @T.test
+def weapon_and_armor_bases_come_from_the_game_tables():
+    E = engine()
+    M = E.M
+    import mxl_legit
+
+    weapons, armors = M.gear_bases('weapon', 3), M.gear_bases('armor', 3)
+    T.check('crs ' in weapons and 'gth ' in armors and len(weapons) > 20 and len(armors) > 20, 'table lists')
+    T.check(not {'bow ', '2hs ', 'tkf ', 'jav ', 'cbw '} & set(weapons), 'two-handed and ranged bases are not offered')
+    T.check(not any(c in armors for c in ('ghm ', 'tow ', 'hgl ')), 'only body armor')
+    T.check(weapons != M.gear_bases('weapon', 1) or len(M.gear_bases('weapon', 1)) < len(M.gear_bases('weapon', 6)) + 99,
+            'the class filter applies')
+    pre = M.prefill('balance_switch')
+    T.eq((pre['weapon_base'], pre['armor_base']), ('crs', 'gth'), 'prefill shows the defaults')
+    T.eq(M.edited({'weapon_base': 'ssd Short Sword', 'armor_base': 'gth Gothic Plate'}, pre),
+         {'weapon_base': 'ssd '}, 'only a changed pick is an override')
+    for bad in ({'weapon_base': '2hs '}, {'armor_base': 'tow '}):
+        try:
+            M.plan('balance_switch', **bad)
+        except M.PlanError as e:
+            T.eq(e.key, next(iter(bad)), 'a base that is not offered is refused')
+        else:
+            T.check(False, f'{bad} accepted')
+    weapon, armor = next(c for c in weapons if c != 'crs '), next(c for c in armors if c != 'gth ')
+    raw, plan = M.generate('mock_high', 'BasePick', weapon=True, dopplezon=False, weapon_base=weapon, armor_base=armor)
+    T.eq((plan['U']['weapon'].code, plan['U']['armor'].code), (weapon, armor), 'the plan uses the picks')
+    path = os.path.join(E.saves, 'BasePick.d2s')
+    with open(path, 'wb') as f:
+        f.write(raw)
+    ch = E.MC.Character(path, E.data)
+    T.eq({e.it['equipped']: e.it['code'] for e in ch.items if e.it.get('location') == 1 and e.it['equipped'] in (3, 4)},
+         {3: armor, 4: weapon}, 'the reopened save holds both bases')
+    validator = mxl_legit._validator()
+    item = next(i for i in validator.parse(path).items if i.code == armor.strip())
+    T.eq(item.defense, int(validator.bases[item.code][1]['minac']), 'the picked armor stores its table minimum')
+    T.eq(M.model_from_character(ch)['name'], 'BasePick', 'the analyzer reads the save')
+    T.eq([f for f in mxl_legit.check_character(raw) if f.rule in ('defense', 'unreadable')], [], 'Legit accepts it')
+    default_a = M.generate('mock_high', 'BaseSame')[0]
+    T.eq(default_a, M.generate('mock_high', 'BaseSame', weapon_base='crs ', armor_base='gth ')[0],
+         'the default picks leave the save unchanged')
+
+
+@T.test
 def switch_resistance_round_trips_both_weapon_sets():
     E = engine()
     M = E.M
