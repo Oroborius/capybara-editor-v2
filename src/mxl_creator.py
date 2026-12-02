@@ -893,11 +893,24 @@ class Creator:
         b = self.data.base(code)
         return b.name
 
+    def _unobtainable(self):
+        """Codes the Legit server refuses (spawnable=0 in no treasure class / recipe); empty outside Legit."""
+        try:
+            from mxl_legit import enabled
+            if not (self._vanilla() and enabled()):
+                return ()
+            import mxl_legit
+            v = mxl_legit._validator()
+            return {c for c in v.bases if v.base_unobtainable(c)}
+        except Exception:
+            return ()
+
     def bases(self):
         """Base items that can be created (weapons, armor, misc with a name and an icon), sorted by name."""
         out = []
+        gone = self._unobtainable()
         for code, b in self.data.bases.items():
-            if not code.strip() or not b.name:      # quest items too (keys, quest drops): the editor makes anything
+            if not code.strip() or not b.name or code.strip() in gone:      # quest items too (keys, quest drops): the editor makes anything
                 continue
             if 'POLAR BUFFALO' in b.name.upper():
                 continue                    # 15 unused item rows whose name string is the game's placeholder

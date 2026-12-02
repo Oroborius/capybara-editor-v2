@@ -319,6 +319,7 @@ def possible(validator, code, quality, ilvl):
                                    throwable=item_type.get('throwable') == '1')
     return {
         'code': code, 'quality': quality, 'ilvl': ilvl,
+        'obtainable': not validator.base_unobtainable(code),    # spawnable=0 in no treasure class or recipe
         'class': item_type.get('class') or None,
         'affixes': affixes, 'staffmods': staff,
         'sockets': {'base_max': maximum, 'drop_max': min(maximum, 6) if quality in (2, 3) else 0,
@@ -331,6 +332,6 @@ def possible(validator, code, quality, ilvl):
                     'socket_affix': socket_affix_allowed(base, maximum)},
         'ethereal_allowed': ethereal_allowed(kind, base, quality),
         'superior': superior,
-        'qualities': allowed_qualities(base, item_type, equipment=kind != 'misc', superior=superior,
-                                       crafted=True, sets=True, uniques=True),
+        'qualities': [] if validator.base_unobtainable(code) else allowed_qualities(
+            base, item_type, equipment=kind != 'misc', superior=superior, crafted=True, sets=True, uniques=True),
     }

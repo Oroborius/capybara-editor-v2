@@ -189,6 +189,27 @@ class Validator:
         self.runewords = {strings[row['name']]: row for row in self.rows('runes')
                           if row.get('complete') == '1' and row['name'] in strings}
         self.gems = {row['code']: row for row in self.rows('gems') if row.get('code')}
+        self.obtainable = self._obtainable_tokens()
+
+    def _obtainable_tokens(self):
+        """Every cell of treasureclassex and cubemain: a base that is not spawnable, has no quest id and appears in
+        neither can never exist (the 'Not used' body parts, the pre-1.07 potions). None when the tables are absent."""
+        tokens = set()
+        for name in ('treasureclassex', 'cubemain'):
+            path = self.directory / f'{name}.txt'
+            if not path.is_file():
+                return None
+            for line in path.read_text('latin-1').splitlines():
+                for cell in line.split('\t'):
+                    tokens.update(part.strip().strip('"') for part in re.split('[,+]', cell))
+        return tokens
+
+    def base_unobtainable(self, code):
+        """Data-disabled base: spawnable=0 and quest=0, absent from every treasure class and cube recipe, and not
+        unique-forced. Player ears (type play) are made by the game itself."""
+        kind, base = self.bases[code]
+        return (self.obtainable is not None and base.get('spawnable') != '1' and not to_int(base.get('quest'))
+                and base.get('unique') != '1' and base.get('type') != 'play' and code not in self.obtainable)
 
     def table(self, name):
         if name not in self.tables:
@@ -328,6 +349,8 @@ class Validator:
         if not 1 <= item.ilvl <= 110:
             report('item-level', f'invalid item level {item.ilvl}')
         base_type = self.item_types.get(base.get('type'), {})
+        if self.base_unobtainable(item.code):
+            report('base', 'base is disabled in the game data (spawnable=0, in no treasure class or recipe)')
         if q not in range(1, 9) or coerced_quality(q, base, base_type) != q:
             report('quality', 'quality cannot spawn on this base')
         if q == 1 and self.low is not None:
@@ -369,6 +392,7 @@ class Validator:
                 if item.ilvl < min(MULTIPLAYER_ILVL_CAP, to_int(row.get('lvl'))):
                     report('identity-level', f'{label} requires item level {row["lvl"]}')
                 if q == 7 and row.get('enabled') != '1':
+                    # `ladder` is not read: the D2O server runs ladder uniques and `server=1` runewords.
                     report('identity', 'disabled unique row')
                 mods.extend(properties(row, 'prop{} par{} min{} max{}', range(1, 13)))
                 if expected == item.code or upgraded:
@@ -499,6 +523,13 @@ class Validator:
             max_sockets = saved_socket_limit(max_sockets, q, added)
         if len(item.children) > item.sockets or item.sockets > max_sockets:
             report('sockets', f'{len(item.children)} filled, {item.sockets} total, max {max_sockets}')
+        if q in (4, 6, 8) and any(row.get('mod1code') == 'sock' for _, row in
+                                  (self.affixes.get(key, (None, {})) for key in active)):
+            # Mechanist's/Artificer's/Jeweler's roll sockets min(cap, affix amount) at creation (func 14); sockets
+            # are never removed afterwards, so fewer than the affix's lower bound cannot exist.
+            floor = min(self._bounds(mods).get((194, 0), V(0)).lo, socket_limit(base, base_type, item.ilvl))
+            if item.sockets < floor:
+                report('sockets', f'{item.sockets} sockets, the socket affix guarantees at least {floor}')
 
         if any(child.sockets or child.children for child in item.children):
             report('sockets', 'socket filler has sockets of its own')
@@ -566,6 +597,9 @@ class Validator:
         exp = stats.get(13, 0)
         level = char.level
         cls = row['class'].lower()
+        if not 1 <= level <= 99 or not 1 <= stats.get(12, level) <= 99:
+            # An old editor/version mask (0.9d "Masked Level", e.g. 8192) leaves a level the game cannot reach.
+            yield Finding(char.name, 'level', f'level out of range (masked level): header {level}, stat {stats.get(12)}')
         if (not 1 <= level <= 99 or stats.get(12) != level or
                 not to_int(self.experience.get(str(level - 1), {}).get(cls)) <= exp <=
                 to_int(self.experience.get(str(level), {}).get(cls)) or

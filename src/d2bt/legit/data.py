@@ -14,7 +14,7 @@ TABLES = (
     'armor', 'weapons', 'misc', 'itemtypes', 'itemstatcost', 'skills', 'playerclass',
     'charstats', 'skilldesc', 'experience', 'magicprefix', 'magicsuffix', 'automagic',
     'rareprefix', 'raresuffix', 'uniqueitems', 'setitems', 'sets', 'runes',
-    'properties', 'cubemain', 'qualityitems', 'lowqualityitems', 'gems',
+    'properties', 'cubemain', 'qualityitems', 'lowqualityitems', 'gems', 'treasureclassex',
 )
 # String IDs for the enabled recipes in the stock 1.14d MPQs.
 _STOCK_RUNEWORD_STRINGS = {

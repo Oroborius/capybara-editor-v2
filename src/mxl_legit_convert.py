@@ -498,6 +498,12 @@ def convert(blob, data):
                 rec['flags'] &= ~FLAG_SOCKETED
                 rec.pop('sockets', None)
             break
+        m = f.rule == 'sockets' and re.search(r'guarantees at least (\d+)$', f.detail)
+        if m and rec.get('sockets', 0) < int(m.group(1)):
+            changes.append(f"sockets {rec.get('sockets', 0)} -> {m.group(1)}")
+            rec['sockets'] = int(m.group(1))
+            rec['flags'] |= FLAG_SOCKETED
+            break
 
     def rebuild():
         return build_blob(rec, kids, data, preserve_stat_order=True)
