@@ -809,7 +809,8 @@ class CreatorWindow:
             return
         keys = [(kind, i) for kind, rows in (('unique', cr.uniques()), ('set', cr.set_items()), ('runeword', cr.runewords()))
                 for i, _name, _x in rows]
-        keys.sort(key=lambda k: k[0] != self.qkey())         # the list on screen first
+        first = self.qkey()
+        keys.sort(key=lambda k: k[0] != first)               # the list on screen first
         disk = _bonus_disk_key(cr)
         if disk is not None:                                 # the index of an earlier start (same tables, same
             got = _bonus_disk_load(disk)                     # editor files, same language): nothing to build

@@ -19,6 +19,7 @@ import random
 import struct
 import time
 from fractions import Fraction
+import copy
 from functools import lru_cache
 
 ROLL = 8388607                      # 2^23 - 1: the signed 32-bit fixed-point (8 fraction bits) roll point
@@ -2081,7 +2082,31 @@ def _place_aura(aid, total, seeds, pool, level_b=0):
         s.add(151, v, aid)
 
 
+_PLAN_MEMO = {}
+
+
 def plan(preset='mock_high', name='Mock', **over):
+    """_plan, remembered for the same inputs (the page build asks prefill, then Check asks validate: one plan each
+    used to be solved twice). A copy is returned, so callers may change it."""
+    try:
+        import mxl_legit
+        tables = bool(mxl_legit.enabled())
+    except Exception:
+        tables = None
+    try:
+        key = (preset, name, tables, tuple(sorted((k, repr(v)) for k, v in over.items())))
+    except Exception:
+        return _plan(preset, name, **over)
+    hit = _PLAN_MEMO.get(key)
+    if hit is None:
+        hit = _plan(preset, name, **over)               # (raises PlanError: nothing is remembered then)
+        if len(_PLAN_MEMO) >= 4:
+            _PLAN_MEMO.pop(next(iter(_PLAN_MEMO)))
+        _PLAN_MEMO[key] = hit
+    return copy.deepcopy(hit)
+
+
+def _plan(preset='mock_high', name='Mock', **over):
     """The whole character as data: units with their stat lists, header values, targets and the expected
     analyzer results. Raises PlanError when a target cannot be hit on the list budget."""
     o = options(preset, **over)

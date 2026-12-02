@@ -1648,6 +1648,13 @@ class Creator:
         if cache is not None:
             return cache
         d = self.data
+        try:                                    # one list per loaded game data (every Item Editor made its own: ~90 ms)
+            shared = d.__dict__.get('_capy_inplace')
+        except AttributeError:
+            shared = None
+        if shared is not None:
+            self._inplace = shared
+            return shared
         try:
             ext = _rows(d, 'cubemainext')
         except OSError:
@@ -1673,6 +1680,10 @@ class Creator:
                 conds.append((e[1], e[2], e[4], e[3]))
             out.append(dict(row=i, first=ins[0][:4], inputs=ins[1:], conds=conds, mods=mods, chances=chances))
         self._inplace = out
+        try:
+            d.__dict__['_capy_inplace'] = out
+        except AttributeError:
+            pass
         return out
 
     def inplace_for(self, code, quality=None, row=None):

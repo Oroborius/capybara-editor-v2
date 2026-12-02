@@ -157,7 +157,7 @@ class Zoom:
             if name not in self.styles:
                 spec = st.configure(name, 'font')
                 if spec and str(spec) not in tkfont.names(self.top):   # named ones are scaled already
-                    a = tkfont.Font(root=self.top, font=spec).actual()
+                    a = _actual(self.top, spec)
                     self.styles[name] = (a['family'], a['size'], a['weight'], a['slant'])
                 else:
                     self.styles[name] = None
@@ -194,7 +194,7 @@ class Zoom:
         cur = str(spec)
         if not spec or cur in tkfont.names(w) or cur == orig.get('font_set'):
             return False
-        a = tkfont.Font(root=w, font=spec).actual()
+        a = _actual(w, spec)
         orig['font'] = (a['family'], a['size'], a['weight'], a['slant'])
         return True
 
@@ -223,7 +223,7 @@ class Zoom:
                 for tag in w.tk.splitlist(w.tk.call(w, 'tag', 'names')):
                     spec = w.tag_configure(tag, 'font')
                     if spec and str(spec) not in tkfont.names(w):
-                        a = tkfont.Font(root=w, font=spec).actual()
+                        a = _actual(w, spec)
                         tags[tag] = (a['family'], a['size'], a['weight'], a['slant'])
                 orig['tags'] = tags
             try:
@@ -231,7 +231,7 @@ class Zoom:
             except tk.TclError:
                 spec = None
             if spec and str(spec) not in tkfont.names(w):      # named fonts are scaled once, globally
-                a = tkfont.Font(root=w, font=spec).actual()
+                a = _actual(w, spec)
                 orig['font'] = (a['family'], a['size'], a['weight'], a['slant'])
             w._zoom_orig = orig
             if z == 1.0:                                      # built at 1x: nothing to change
@@ -252,6 +252,19 @@ class Zoom:
             family, size, weight, slant = orig['font']
             w.configure(font=(family, _scaled(size, z), weight, slant))
             orig['font_set'] = str(w.cget('font'))
+
+
+_ACTUAL = {}
+
+
+def _actual(w, spec):
+    """tkfont.Font(spec).actual(), remembered per font spec (a page walk asked for the same few fonts of
+    hundreds of widgets, ~0.5 ms each)."""
+    key = str(spec)
+    a = _ACTUAL.get(key)
+    if a is None:
+        a = _ACTUAL[key] = tkfont.Font(root=w, font=spec).actual()
+    return a
 
 
 def _scaled(size, z):
