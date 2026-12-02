@@ -314,7 +314,7 @@ class FloatTip:
         if w is None:
             return
         try:
-            if not self.managed or self._geo is None:
+            if self._geo is None:                      # (not on every Motion: that ran idle work per pointer move)
                 w.update_idletasks()
             px, py = w.winfo_pointerxy()
             tw, th = self.size()

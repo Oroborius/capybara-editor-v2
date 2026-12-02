@@ -310,6 +310,48 @@ def _set_mode(on, select=True):
             pass
 
 
+_VCACHE = {}                                              # the last few validations: a plan costs ~0.4 s
+
+
+def _validate(key, fields, pre):
+    """M.validate, remembered for the same inputs (a rebuilt page, Reset after Reset, a Check after a Check)."""
+    try:
+        import mxl_legit
+        tables = bool(mxl_legit.enabled())
+    except Exception:
+        tables = None
+    ck = (key, tables, tuple(sorted((k, str(v)) for k, v in fields.items())),
+          tuple(sorted((k, str(v)) for k, v in pre.items())))
+    hit = _VCACHE.get(ck)
+    if hit is not None:
+        return hit
+    r = M.validate(key, fields, pre)
+    if len(_VCACHE) >= 6:
+        _VCACHE.pop(next(iter(_VCACHE)))
+    _VCACHE[ck] = r
+    return r
+
+
+_PCACHE = {}
+
+
+def _prefill(key, **over):
+    """M.prefill, remembered for the same inputs (the page build, Reset and every Check ask for the same plans)."""
+    try:
+        import mxl_legit
+        tables = bool(mxl_legit.enabled())
+    except Exception:
+        tables = None
+    ck = (key, tables, tuple(sorted((k, str(v)) for k, v in over.items())))
+    hit = _PCACHE.get(ck)
+    if hit is None:
+        hit = M.prefill(key, **over)                   # (raises PlanError: nothing is remembered then)
+        if len(_PCACHE) >= 12:
+            _PCACHE.pop(next(iter(_PCACHE)))
+        _PCACHE[ck] = hit
+    return dict(hit)
+
+
 class _Tip:
     """A small hover hint (unit and range of a field)."""
 
@@ -318,19 +360,48 @@ class _Tip:
         if text:
             w.bind('<Enter>', self.show, add='+')
             w.bind('<Leave>', self.hide, add='+')
+            w.bind('<ButtonPress>', self.hide, add='+')
+            w.bind('<Destroy>', self.hide, add='+')
+
+    DELAY = 450                                     # ms the pointer rests before the hint comes (no flicker on the way past)
 
     def show(self, _e=None):
-        if self.top is not None:
+        if self.top is not None or getattr(self, '_job', None):
             return
-        self.top = t = tk.Toplevel(self.w)
-        t.wm_overrideredirect(True)
-        t.wm_geometry(f'+{self.w.winfo_rootx() + 12}+{self.w.winfo_rooty() + self.w.winfo_height() + 2}')
-        tk.Label(t, text=self.text, background='#ffffe0', foreground='#000000', relief='solid', borderwidth=1,
-                 wraplength=260, justify='left').pack()
+        try:
+            self._job = self.w.after(self.DELAY, self._open)
+        except tk.TclError:
+            self._job = None
+
+    def _open(self):
+        self._job = None
+        try:
+            if self.top is not None or not self.w.winfo_exists():
+                return
+            px, py = self.w.winfo_pointerxy()
+            wx, wy = self.w.winfo_rootx(), self.w.winfo_rooty()
+            if not (wx <= px < wx + self.w.winfo_width() and wy <= py < wy + self.w.winfo_height()):
+                return                              # the pointer left meanwhile
+            self.top = t = tk.Toplevel(self.w)
+            t.wm_overrideredirect(True)
+            t.wm_geometry(f'+{wx + 12}+{wy + self.w.winfo_height() + 2}')
+            tk.Label(t, text=self.text, background='#ffffe0', foreground='#000000', relief='solid', borderwidth=1,
+                     wraplength=260, justify='left').pack()
+        except tk.TclError:
+            self.top = None
 
     def hide(self, _e=None):
+        job, self._job = getattr(self, '_job', None), None
+        if job:
+            try:
+                self.w.after_cancel(job)
+            except tk.TclError:
+                pass
         if self.top is not None:
-            self.top.destroy()
+            try:
+                self.top.destroy()
+            except tk.TclError:
+                pass
             self.top = None
 
 
@@ -852,8 +923,8 @@ class MockPage:
                 return
         except tk.TclError:
             return
-        if self.touched and not self._filling:
-            try:
+        if self.touched and not self._filling and self._check_sig() != getattr(self, '_sig', None):
+            try:                                        # (a focus change / Enter without an edit re-checks nothing)
                 self.check(switch=False)
             except tk.TclError:                         # an old page's widgets are gone (Mock Mode switched off)
                 pass
@@ -876,7 +947,7 @@ class MockPage:
     def reset_fields(self):
         """Every field back to the preset's values (then a Check)."""
         try:
-            self.pre = M.prefill(self.key())
+            self.pre = _prefill(self.key())
         except M.PlanError as e:
             self._show_errors({'': str(e)})
             return
@@ -886,6 +957,12 @@ class MockPage:
         if personal is not None:
             self._apply_snapshot(personal)
         self.check()
+
+    def _check_sig(self):
+        try:
+            return (self.key(), tuple(sorted((k, str(v)) for k, v in self.form().items())))
+        except tk.TclError:
+            return None
 
     def form(self):
         """The fields the user changed (the others are solved by the plan and repainted after a Check)."""
@@ -911,7 +988,9 @@ class MockPage:
         """The plan of the fields as they are: problems next to their fields, the summary on the right (not
         recomputed on every key stroke). switch: the first problem's group comes to the front (not while typing:
         the re-check after a pause stays on the page you are on)."""
-        over, raw, P, errs = M.validate(self.key(), self.form(), self.pre)
+        sig = self._check_sig()
+        over, raw, P, errs = _validate(self.key(), self.form(), self.pre)
+        self._sig = sig
         _mlog(f'mock check ({self.key()}): edited {sorted(self.form().items())}'
               + (f'; problems {dict(list(errs.items())[:4])}' if errs else ''))
         self._show_errors(errs, switch)
@@ -923,13 +1002,13 @@ class MockPage:
             _mlog(M.AURA_SWITCH_RULE)
         if over:                    # the solved fields follow the edits (Meditation / Oak after a mana change ...)
             try:
-                self._fill(M.prefill(self.key(), **over), [k for k in self.ov if k not in self.touched])
+                self._fill(_prefill(self.key(), **over), [k for k in self.ov if k not in self.touched])
             except M.PlanError:
                 pass
         for k in ('med', 'oak', 'regen'):                  # a value of yours that the solver would set otherwise
             if k in self.touched and k in self.ov and k in self.err:   # (tester: Mana 1572863 needs Meditation
                 try:                                       # 576; the box kept a 590 he had taken over)
-                    solved = M.prefill(self.key(), **{x: y for x, y in (over or {}).items() if x != k}).get(k)
+                    solved = _prefill(self.key(), **{x: y for x, y in (over or {}).items() if x != k}).get(k)
                 except Exception:
                     solved = None
                 if solved is not None and str(solved) != str(self.ov[k].get()) and not self.err[k].cget('text'):
