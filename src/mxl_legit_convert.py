@@ -79,7 +79,7 @@ def _fixable(found):
     return [f for f in found if f.severity == mxl_legit.IMPOSSIBLE or f.rule == 'defense']
 
 
-def _add_required(v, item, rec, data, changes):
+def _add_required(v, item, rec, data, changes, now=None):
     """Completeness: the stats the game always puts on a unique / set item / runeword (d2bt required_stats) that
     the item lacks are added at the top of their range - to the runeword list for a runeword (its T1 mods), else
     to the item's own list (items from older editors: Enigma without its defense, Spirit without FHR...)."""
@@ -89,6 +89,12 @@ def _add_required(v, item, rec, data, changes):
             req, target = required_stats(v, 'runeword', item.runeword, item.code, item.ilvl), 'stats_runeword'
         elif item.quality in (5, 7):
             req, target = required_stats(v, item.quality, item.quality_id, item.code, item.ilvl), 'stats'
+        elif (now or item).quality in (4, 6, 8):         # magic / rare / crafted: the stats of their affixes
+            cur = now or item
+            active = tuple((t, i) for t, i in cur.affixes if i)
+            if not active:
+                return
+            req, target = required_stats(v, cur.quality, active, cur.code, cur.ilvl), 'stats'
         else:
             return
     except Exception:
@@ -168,6 +174,9 @@ def _fix_affixes(v, rec, base, changes, fill=False):
         return cache[lv]
 
     legal_ids = legal_at(rec['ilvl'])
+    if rec['quality'] in ('set', 'unique') and rec.get('auto_affix'):
+        rec['auto_affix'] = None                     # the server: set and unique items carry no innate affix
+        changes.append('innate affix removed (set and unique items have none)')
 
     def ok(table, row, group_used=(), idx=None, ids=None):
         if not row or (table, idx) not in (legal_ids if ids is None else ids):
@@ -282,6 +291,24 @@ def _fix_affixes(v, rec, base, changes, fill=False):
                     seen.add(g)
                 unexplained -= set(_sig(v, best[2]))
                 changes.append(f"{best[2]['name']} ({_where(v, best[2])}) added for its stats")
+
+    if rec['quality'] == 'rare':                    # the game rolls at least three affixes on a rare
+        used = [(t, get()) for t, get, _ in slots if t != 'automagic' and get()]
+        groups = {to_int((v.affixes.get(x) or (None, {}))[1].get('group')) for x in used} - {0}
+        for table, get, set_ in slots:
+            if len(used) >= 3:
+                break
+            if table == 'automagic' or get():
+                continue
+            cands = sorted((to_int(row.get('level')), i) for (t, i), (_t, row) in v.affixes.items()
+                           if t == table and (t, i) in legal_ids and to_int(row.get('group')) not in groups
+                           and row.get('mod1code') != 'sock')
+            if cands:
+                _lv, i = cands[0]
+                set_(i)
+                used.append((table, i))
+                groups.add(to_int(v.affixes[(table, i)][1].get('group')))
+                changes.append(f"{v.affixes[(table, i)][1]['name']} ({_where(v, v.affixes[(table, i)][1])}) added: a rare has 3 affixes at least")
 
 
 def _fix_rare_name(v, rec, base, changes):
@@ -485,8 +512,8 @@ def convert(blob, data):
         _fix_stats(v, rec, found, changes, seen_tabs)
         new = rebuild()
         _item2, found = _parsed(new)
-    if 'missing-stat' in rules:                      # after the repack: present stats are compared as stored
-        _add_required(v, item, rec, data, changes)
+    if 'missing-stat' in rules or any(f.rule == 'missing-stat' for f in found):   # after the repack: stats as stored
+        _add_required(v, item, rec, data, changes, _item2)
         new = rebuild()
         _item2, found = _parsed(new)
     for f in found:

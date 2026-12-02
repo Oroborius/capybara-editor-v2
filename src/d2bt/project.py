@@ -1076,13 +1076,35 @@ def save_launch(game, cfg):
     _write_json(launch_config_path(), doc)
 
 
-def start(argv, env, cwd):
+def game_environment(env):
+    """Keep the bundled Python and libraries out of Wine and umu subprocesses."""
+    full = os.environ.copy()
+    appdir = full.get('APPDIR')
+    if appdir:
+        root = os.path.realpath(appdir)
+        for key in ('PYTHONHOME', 'PYTHONPATH', 'PYTHONNOUSERSITE', 'PYTHONDONTWRITEBYTECODE',
+                    'TCL_LIBRARY', 'TK_LIBRARY', 'TCLLIBPATH', 'APPDIR', 'APPIMAGE'):
+            full.pop(key, None)
+        for key in ('PATH', 'LD_LIBRARY_PATH'):
+            if key in full:
+                paths = [p for p in full[key].split(os.pathsep)
+                         if not os.path.realpath(p).startswith(root + os.sep) and os.path.realpath(p) != root]
+                if paths:
+                    full[key] = os.pathsep.join(paths)
+                else:
+                    full.pop(key)
+    full.update(env)
+    return full
+
+
+def start(argv, env, cwd, *, clean_env=False, stdout=None):
     """Popen the game; stdout + stderr merged, own process group (Stop kills the whole tree)."""
     import subprocess
-    full = dict(os.environ, **env)
+    full = game_environment(env) if clean_env else dict(os.environ, **env)
     kw = {'start_new_session': True} if os.name != 'nt' else \
         {'creationflags': getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0)}
-    return subprocess.Popen(argv, cwd=cwd, env=full, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    return subprocess.Popen(argv, cwd=cwd, env=full, stdout=subprocess.PIPE if stdout is None else stdout,
+                            stderr=subprocess.STDOUT,
                             stdin=subprocess.DEVNULL, **kw)
 
 

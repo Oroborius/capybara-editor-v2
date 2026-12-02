@@ -122,7 +122,7 @@ def hacked_item_refused_only_in_legit_mode():
             break
     T.check(spec is not None, 'a unique armor to build')
     cr.roll(spec, 'max')
-    autos = cr.auto_choices(spec['code'], spec['ilvl'])
+    autos = cr.auto_choices(spec['code'], spec['ilvl'], 'unique')      # none: the server gives uniques no innate affix
     if autos:
         spec['auto'] = autos[0][0]
     G.set_legit(False)
@@ -251,8 +251,8 @@ def convert_menu_entry_only_for_illegit_items_in_legit_mode():
 # impossible findings per private reference save (sorted order), as the dev kit's checker at the vendored commit
 # reports them (None: unreadable = hacked). The saves are private (.cache/samples, never committed): skipped without.
 REF_EXPECTED = {
-    'legit-ref': [0, 69, 102, 135, 163, 93, 100, 96, 48, 48, 54, 28, 94, 109, 131, 131, 155, 27, 67, 42, 93, 34, 101,
-                  0, 93, 90, 91, 91, 30, 125, 134, 26, 69, 63, 54, 98],
+    'legit-ref': [0, 74, 102, 146, 172, 93, 100, 96, 48, 48, 64, 28, 94, 109, 141, 141, 169, 34, 73, 43, 93, 35, 101,
+                  0, 97, 94, 96, 91, 30, 125, 146, 26, 74, 75, 64, 108],      # dev kit f60e5b1: 3091 findings in all
     'lld-ref': [166, 167, 171, 171, 129, 172, 42],
 }
 
@@ -406,6 +406,24 @@ def creator_offers_only_what_the_server_accepts():
 
 
 
+def _pad_rare(cr, spec):
+    """The server wants at least three affixes on a rare: tops the spec up with other-group rare affixes (the ones
+    already chosen stay)."""
+    code, ilvl = spec['code'], spec['ilvl']
+    d = cr.data
+    for kind, key in (('magicprefix', 'rare_prefixes'), ('magicsuffix', 'rare_suffixes'),
+                      ('magicprefix', 'rare_prefixes'), ('magicsuffix', 'rare_suffixes')):
+        if len(spec['rare_prefixes']) + len(spec['rare_suffixes']) >= 3:
+            break
+        used = {d.affixes[k][i - 1]['group'] for k, lst in (('magicprefix', spec['rare_prefixes']),
+                                                            ('magicsuffix', spec['rare_suffixes'])) for i in lst}
+        for i, _l, a in cr.affix_choices(kind, code, ilvl, rare=True):
+            if len(spec[key]) < 3 and i not in spec[key] and (not a['group'] or a['group'] not in used):
+                spec[key].append(i)
+                break
+    return spec
+
+
 class _Defaults:
     """The creator window's default logic (prepare_defaults, fill_new_rolls) without a window."""
 
@@ -508,7 +526,7 @@ def creator_default_items_are_legit():
     for t, c in sorted(one.items()):
         for ilvl in (30, 99):
             for q in ('normal', 'superior', 'low', 'magic', 'rare', 'crafted'):
-                if c == 'gld ' or not (cr.can_have_quality(c, q if q != 'low' else 'normal') and
+                if c == 'gld ' or not (cr.can_have_quality(c, q) and
                                        (q not in ('magic', 'rare') or cr.can_roll_affixes(c, q))):
                     continue
                 if q == 'crafted' and not cr.craft_rows(c):
@@ -530,6 +548,8 @@ def creator_default_items_are_legit():
             for i, _l, _a in cr.affix_choices(kind, c, 99, rare=True):
                 spec = cr.new_spec('rare', c)
                 spec[key] = [i]
+                spec['ilvl'] = 99
+                _pad_rare(cr, spec)
                 go(spec, 'rare-affix')
     for c in sorted({x for cs in reps.values() for x in cs} - {'gld '}):
         for i, _l, _a in cr.auto_choices(c, 99):
@@ -692,6 +712,7 @@ def creator_diadem_and_hand_axe_offers():
                     names = cr.rare_name_choices('ci3 ')
                     spec['rare_names'] = (names['rareprefix'][0][0], names['raresuffix'][0][0])
                     spec[rkey] = [i]
+                    _pad_rare(cr, spec)
                 else:
                     spec[key] = i
                 for m in cr.mods(spec):
@@ -725,6 +746,7 @@ def creator_rare_name_round_trip():
     spec['rare_names'] = (pre[0], suf[0])
     spec['rare_prefixes'], spec['rare_suffixes'] = [cr.affix_choices('magicprefix', 'hax ', 99, rare=True)[0][0]], \
         [cr.affix_choices('magicsuffix', 'hax ', 99, rare=True)[0][0]]
+    _pad_rare(cr, spec)
     cr.roll(spec, 'max')
     blob, _rec = cr.build(spec)
     back = cr.spec_from_item(blob_item(blob, win.data))
@@ -840,6 +862,7 @@ def make_item_socketed_follows_the_servers_socket_rule_in_legit_mode():
     spec['rare_names'] = (names['rareprefix'][0][0], names['raresuffix'][0][0])
     spec['rare_prefixes'] = [cr.affix_choices('magicprefix', code, 99, rare=True)[0][0]]
     spec['rare_suffixes'] = [cr.affix_choices('magicsuffix', code, 99, rare=True)[0][0]]
+    _pad_rare(cr, spec)
     cr.roll(spec, 'max')
     blob, _r = cr.build(spec)
     rec = decode_blob(blob, win.data)[0]
@@ -911,6 +934,7 @@ def rare_name_storm_touch_round_trip():
     pre = cr.affix_choices('magicprefix', 'rin ', 99, rare=True)
     if pre:
         spec['rare_prefixes'] = [pre[0][0]]
+    _pad_rare(cr, spec)
     blob, _rec = cr.build(spec)
     it = C.decode_item(bytes(blob), d)[0]
     T.eq(tuple(it['rare_names']), (169, 97), 'the saved ids')
@@ -992,6 +1016,7 @@ def convert_remaps_retired_affix_rows_and_rare_name_fragments():
     spec['rare_names'] = (names['rareprefix'][0][0], names['raresuffix'][0][0])
     spec['rare_prefixes'] = [cr.affix_choices('magicprefix', 'rin ', 80, rare=True)[0][0]]
     spec['rare_suffixes'] = [cr.affix_choices('magicsuffix', 'rin ', 80, rare=True)[0][0]]
+    _pad_rare(cr, spec)
     cr.roll(spec, 'max')
     blob, _r = cr.build(spec)
     rec, kids = decode_blob(blob, win.data)
@@ -1509,6 +1534,7 @@ def convert_gives_a_rare_without_affixes_rows_for_its_stats():
     """Doc #4: rares from other communities carry stats and no affix ids ("rare item has no affix"). Convert used
     to drop every stat; it adds the rows that carry them, so the item keeps them."""
     need()
+    import collections
     import mxl_legit
     import mxl_legit_convert as LC
     from mxl_creator import build_blob, decode_blob
@@ -1523,6 +1549,7 @@ def convert_gives_a_rare_without_affixes_rows_for_its_stats():
     spec['rare_names'] = (names['rareprefix'][0][0], names['raresuffix'][0][0])
     spec['rare_prefixes'] = [cr.affix_choices('magicprefix', 'rin ', 80, rare=True)[0][0]]
     spec['rare_suffixes'] = [cr.affix_choices('magicsuffix', 'rin ', 80, rare=True)[0][0]]
+    _pad_rare(cr, spec)
     cr.roll(spec, 'max')
     blob, _r = cr.build(spec)
     rec, kids = decode_blob(blob, win.data)
@@ -1533,7 +1560,8 @@ def convert_gives_a_rare_without_affixes_rows_for_its_stats():
     res = LC.convert(old, win.data)
     T.check(res.blob is not None, f'converted: {res.changes} / {[f.detail for f in res.remaining]}')
     T.eq(mxl_legit.impossible(mxl_legit.check_item(res.blob)), [], f'legit: {res.changes}')
-    T.eq(sorted((s['id'], s['value']) for s in decode_blob(res.blob, win.data)[0]['stats']), stats, 'stats kept')
+    now = collections.Counter((s['id'], s['value']) for s in decode_blob(res.blob, win.data)[0]['stats'])
+    T.check(not collections.Counter(stats) - now, f'stats kept (a rare keeps at least its own, may gain the rows to reach 3 affixes): {stats} / {sorted(now)}')
 
 
 @T.test

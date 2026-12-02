@@ -370,7 +370,8 @@
       ]
     },
     "rules": [
-      "affix-group"
+      "affix-group",
+      "affix-count"
     ]
   },
   {
@@ -1059,7 +1060,7 @@
         11
       ]
     },
-    "rules": []
+    "rules": ["affix-count"]
   },
   {
     "name": "rare mace cannot hold two sockets",
@@ -1080,7 +1081,8 @@
       ]
     },
     "rules": [
-      "sockets"
+      "sockets",
+      "affix-count"
     ]
   }
 ]

@@ -306,9 +306,15 @@ def _item_with_sockets(buf, pos, tab, u, items, section=''):
     pos, flags, count = _item(buf, pos, tab, u, items)
     if items is not None and len(items) > start:
         items[-1].section = section
-    for _ in range(count if flags >> 11 & 1 else 0):
+    if flags >> 11 & 1:
         children = items[-1].children if items is not None else None
-        pos, _, _ = _item(buf, pos, tab, u, children)
+        for _ in range(count):
+            pos, _, _ = _item(buf, pos, tab, u, children)
+        # The vanilla serializer caps the count at seven but writes every child.
+        # Item mode 6 (socketed) is the three-bit field at bit 58 of a JM record.
+        while not tab.median and count == 7 and buf[pos:pos + 2] == b'JM' and (
+                pos + 7 < len(buf) and (buf[pos + 7] >> 2) & 7 == 6):
+            pos, _, _ = _item(buf, pos, tab, u, children)
     return pos
 
 

@@ -28,10 +28,13 @@ def legal_affixes(validator, code, ilvl, quality):
     alvl = affix_level(ilvl, number(base.get('level')), number(base.get('magic lvl')))
     auto_group = base.get('auto prefix')
     out = {'prefix': [], 'suffix': [], 'automagic': []}
+    socketable = socket_affix_allowed(base, socket_limit(base, base_type, ilvl))
     for (table, index), (_, row) in sorted(validator.affixes.items(), key=lambda kv: kv[0][1]):
         if not row.get('name') or not allowed(types, row) or not class_compatible(base_type, row):
             continue
         if table == 'automagic' and row.get('group') != auto_group:
+            continue
+        if row.get('mod1code') == 'sock' and not socketable:
             continue
         if (row.get('spawnable') != '1' or (quality in (6, 8) and row.get('rare') != '1')
                 or number(row.get('frequency')) <= 0 or not affix_level_matches(row, alvl)):

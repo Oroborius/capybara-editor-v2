@@ -17,7 +17,7 @@ from ..itemgen import (
     affix_count_limits, affix_level, affix_level_matches, allowed, class_compatible,
     coerced_quality, craft_affix_minimum, craft_ilvl_cap,
     craft_properties, craft_recipes, ethereal_allowed, properties, runeword_matches, saved_socket_limit,
-    socket_limit, superior_candidates, unique_upgrade,
+    socket_affix_allowed, socket_limit, superior_candidates, unique_upgrade,
 )
 from ..itemgen.api import required_stats
 from ..itemgen.stats import (
@@ -328,7 +328,7 @@ class Validator:
         if not 1 <= item.ilvl <= 110:
             report('item-level', f'invalid item level {item.ilvl}')
         base_type = self.item_types.get(base.get('type'), {})
-        if q not in range(1, 9) or (q >= 4 and coerced_quality(q, base, base_type) != q):
+        if q not in range(1, 9) or coerced_quality(q, base, base_type) != q:
             report('quality', 'quality cannot spawn on this base')
         if q == 1 and self.low is not None:
             if item.quality_id is None or not 0 <= item.quality_id < len(self.low):
@@ -427,6 +427,13 @@ class Validator:
         if q == 6 and not active:
             # ItemsMagic.cpp:539 returns 0 when no prefix or suffix was assigned.
             report('affix-count', 'rare item has no affix')
+        elif q == 6 and len(active) < 3:
+            # ItemsMagic.cpp:441 attempts 3-6 affixes (3-4 on jewels); fewer only when both pools run dry.
+            report('affix-count', f'{len(active)} rare affixes, the game attempts at least 3')
+        if item.automagic and q in (5, 7):
+            # ItemMode.cpp:6357 set and unique finalization skips the automagic roll.
+            report('affix-quality', 'set and unique items carry no automagic affix')
+        sockets_allowed = socket_affix_allowed(base, socket_limit(base, base_type, item.ilvl))
         groups = set()
         for table, index in active + ([('automagic', item.automagic)] if item.automagic else []):
             found = self.affixes.get((table, index))
@@ -438,6 +445,9 @@ class Validator:
             if not allowed(types, row) or not class_compatible(base_type, row) or (table == 'automagic' and
                                            row.get('group') != base.get('auto prefix')):
                 report('affix-type', f'{name} cannot spawn on {item.code}')
+            if row.get('mod1code') == 'sock' and not sockets_allowed:
+                # Game.exe:0x65E650: socket affixes need base hasinv and a nonzero socket cap.
+                report('affix-type', f'{name} needs a base that can hold sockets')
             if row.get('spawnable') != '1' or (q in (6, 8) and row.get('rare') != '1'):
                 report('affix-quality', f'{name} cannot spawn at this quality')
             elif to_int(row.get('frequency')) <= 0:
@@ -533,14 +543,18 @@ class Validator:
             # crafted drops (D2Game Items.cpp + ItemsMagic.cpp call sites), never on set or unique items.
             staff_types = () if q in (5, 7) else types
             findings.extend(self._stat_findings(label, item.stats, variants, staff_types, item.ilvl))
-        if required is not None and self.check_required:
-            present = {(sid, layer) for sid, layer, _ in required[2]}
-            sids = {sid for sid, _ in present}
-            for sid, layer, lo, hi, source, text in required_stats(self, required[0], required[1], item.code, item.ilvl):
-                if (sid in sids) if layer is None else ((sid, layer) in present):
-                    continue
-                stat = self.item_tables.s(sid, 'stat') or f'stat {sid}'
-                findings.append(Finding(label, 'missing-stat', f'missing required {stat} [{layer}] from {source}'))
+        requirements = [required] if required is not None else []
+        if q in (4, 6, 8) and active:
+            requirements.append((q, tuple(active), item.stats))
+        if self.check_required:
+            for required in requirements:
+                present = {(sid, layer) for sid, layer, _ in required[2]}
+                sids = {sid for sid, _ in present}
+                for sid, layer, lo, hi, source, text in required_stats(self, required[0], required[1], item.code, item.ilvl):
+                    if (sid in sids) if layer is None else ((sid, layer) in present):
+                        continue
+                    stat = self.item_tables.s(sid, 'stat') or f'stat {sid}'
+                    findings.append(Finding(label, 'missing-stat', f'missing required {stat} [{layer}] from {source}'))
         return findings
 
     def _character_findings(self, char):

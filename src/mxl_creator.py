@@ -1064,13 +1064,17 @@ class Creator:
 
     def can_have_quality(self, code, q):
         b = self.data.base(code)
-        vb = self._val_base(code) if self._vanilla() and q in ('low', 'superior') else None
+        vb = self._val_base(code) if self._vanilla() and q in QUALITY_ID else None
         if vb:
             v, kind, row, itype = vb
             from d2bt.itemgen import coerced_quality
-            if kind not in ('weapons', 'armor') or coerced_quality(QUALITY_ID[q], row, itype) != QUALITY_ID[q]:
+            # the server coerces every quality (an amulet is never normal, a ring never low), not only low / superior
+            if coerced_quality(QUALITY_ID[q], row, itype) != QUALITY_ID[q]:
                 return False
-            return q == 'low' or bool(self.superior_choices(code))
+            if q in ('low', 'superior'):
+                if kind not in ('weapons', 'armor'):
+                    return False
+                return q == 'low' or bool(self.superior_choices(code))
         it = self.t.itype[b.type] if 0 <= b.type < len(self.t.itype) else {}
         if q in ('normal', 'superior'):
             return not it.get('magic_only') and b.kind in ('weapons', 'armor') or (q == 'normal')
@@ -1424,6 +1428,8 @@ class Creator:
         b = self.data.base(code)
         if not b.auto_group:
             return []
+        if self._vanilla() and quality in ('unique', 'set'):
+            return []                        # the server: set and unique items carry no automagic affix
         if self._vanilla():
             legal = self._legal(code, ilvl, 6 if quality in ('rare', 'crafted') else 2)['automagic']
             return [(r['id'], self.affix_label('automagic', r['id']), self.data.affixes['automagic'][r['id'] - 1])
@@ -2625,7 +2631,7 @@ class Creator:
                                         affix=T(f'cr.{key}', key.capitalize()), ilvl=ilvl))
         if q == 'rare':
             pre, suf = spec.get('rare_prefixes') or [], spec.get('rare_suffixes') or []
-            if (len(pre) > 3 or len(suf) > 3) if self._vanilla() else (
+            if (len(pre) > 3 or len(suf) > 3 or len(pre) + len(suf) < 3) if self._vanilla() else (
                     not 1 <= len(pre) <= 3 or not 1 <= len(suf) <= 3 or len(pre) + len(suf) < 3):
                 raise CreateError(T('cr.err.rare_count', 'a rare item has 1-3 prefixes and 1-3 suffixes (3 to 6 affixes)'))
             groups = set()
