@@ -1067,19 +1067,11 @@ def aura_damage(sid, lvl, mast=0):
     return (lo + lo * mast // 100) >> 8, (hi + hi * mast // 100) >> 8
 
 
-def _solve_thorns_damage(target, max_lines, dr, dr_pct, es, approx=False):
-    """Choose a safe Thorns level for one capped incoming hit with the target's ES up. approx (the Mock presets'
-    default target): any safe level within 1% of the target counts, over or under; the fewest bits wins."""
+def _solve_thorns_damage(target, max_lines, dr, dr_pct, es):
+    """Choose a safe Thorns level for one capped incoming hit with the target's ES up."""
     best = None
     for level in range(1, AURA_LINE_MAX * max_lines + 1):
         damage = thorns_return(level, 0, dr, dr_pct, es)
-        if approx:
-            if abs(damage - target) > Fraction(target, 100) or not thorns_safe(level, 0, dr, dr_pct, es):
-                continue
-            key = -(-level // AURA_LINE_MAX) * line_bits(151), abs(damage - target)
-            if best is None or key < best[0]:
-                best = key, dict(level=level, mast=0, min=damage, max=damage, bits=key[0])
-            continue
         if not 0 < damage <= target or not thorns_safe(level, 0, dr, dr_pct, es):
             continue
         bits = -(-level // AURA_LINE_MAX) * line_bits(151)
@@ -1088,19 +1080,17 @@ def _solve_thorns_damage(target, max_lines, dr, dr_pct, es, approx=False):
         key = (not near, bits if near else gap, gap if near else bits)
         if best is None or key < best[0]:
             best = key, dict(level=level, mast=0, min=damage, max=damage, bits=bits)
-    if approx and not best:
-        return _solve_thorns_damage(target, max_lines, dr, dr_pct, es)
     return best[1] if best else None
 
 
-def solve_aura_dmg(sid, target, max_lines=200, *, dr=0, dr_pct=0, es=ES_ABSORB, approx=False):
+def solve_aura_dmg(sid, target, max_lines=200, *, dr=0, dr_pct=0, es=ES_ABSORB):
     """The cheapest (fewest bits) aura level + mastery % whose MAX damage per source stays at or under the target
     and is closest to it: for every line count k (levels <= 31 k) the highest level the target allows, the mastery
     that tops it up (lines of at most 461). Thorns instead solves its reflected damage with the target defenses.
     Returns dict(level, mast, min, max, bits) or None."""
     target = min(int(target), ROLL)
     if sid == THORNS:
-        return _solve_thorns_damage(target, max_lines, dr, dr_pct, es, approx)
+        return _solve_thorns_damage(target, max_lines, dr, dr_pct, es)
     mid, mline = MASTERY_STAT[sid], line_max(MASTERY_STAT[sid])
     best = None
     for k in range(1, max_lines + 1):
@@ -1625,17 +1615,16 @@ _FUNKY = dict(stun_lvl=63, holy_shield=True, just_hit=True)
 # 'es', 95%) up and gone (max_thorns); Barbs only when Thorns alone is not safe (pick_barbs), else 0. Neither is a
 # preset constant: both follow the DR, DR%, ES% and the list budget. Every preset (funkies and the Aura Killer
 # included, user 2026-11-24) defaults to a Thorns setup for max smite.
-THORNS_TARGET_MOCK = 713032.595          # Mock presets aim for this Thorns return (most bit-efficient level near it)
 PRESETS = {
     # TK31 mocks (clones2: clone-02 A / clone-80 B / clone-79 B high, clone-70 / clone-90 B mid, clone-12 /
     # Beginner B low): 7 Holy Freeze sources capped by cold mastery, Thorns + Barbs return, resist by level
-    'mock_high': dict(thorns_target=THORNS_TARGET_MOCK, label='Mock High', role='mock', tk=31, mana=1572500, hf_sources=7, hf_level=3100,
+    'mock_high': dict(label='Mock High', role='mock', tk=31, mana=1572500, hf_sources=7, hf_level=3100,
                       res_cold=3528, res_fire=3339,
                       note='TK31 high mana in good band 2 (1048576-1572863), capped at the overheal-safe mana: 7 capped '
                            'Holy Freeze, Thorns first (Barbs only if needed), cold / fire resist by level, absorb to need'),
-    'mock_mid': dict(thorns_target=THORNS_TARGET_MOCK, label='Mock Mid', role='mock', tk=31, mana=1310719, hf_sources=7, hf_level=3100,
+    'mock_mid': dict(label='Mock Mid', role='mock', tk=31, mana=1310719, hf_sources=7, hf_level=3100,
                      res_cold=3528, res_fire=3528, note='TK31 "1.31" mana (off-screen 4194288), 7 capped Holy Freeze'),
-    'mock_low': dict(thorns_target=THORNS_TARGET_MOCK, label='Mock Low', role='mock', tk=31, mana=1211974, hf_sources=7, hf_level=3100,
+    'mock_low': dict(label='Mock Low', role='mock', tk=31, mana=1211974, hf_sources=7, hf_level=3100,
                      res_cold=4158, res_fire=4158, note='TK31 low mana 1.21M, 7 capped Holy Freeze, more resist'),
     # P/T (clone-76, clone-104, clone-87): no holy aura, no stun, high return, all three res/lvl
     'prayer_thorner': dict(label='Prayer/Thorner', role='pt', tk=31, mana=1572863, hf_sources=0, hf_level=0,
@@ -2304,10 +2293,9 @@ def plan(preset='mock_high', name='Mock', **over):
     if not 0 <= dr_total <= n_all * line_max(34):
         raise PlanError(f'DR total {dr_total}: at most {n_all * line_max(34)} fits on the active lists', key='dr_total')
     dr_est = dr_total
-    if o['thorns_target'] and (over.get('thorns') is None or over.get('thorns_target')):   # a typed level beats the preset's target
+    if o['thorns_target']:
         result = solve_aura_dmg(THORNS, o['thorns_target'], th_cap // AURA_LINE_MAX,
-                                dr=dr_est, dr_pct=int(o['dr_pct']), es=es,
-                                approx=not over.get('thorns_target'))
+                                dr=dr_est, dr_pct=int(o['dr_pct']), es=es)
         if result is None:
             raise PlanError(f"Thorns: no safe level returns up to {o['thorns_target']} per source",
                             key='thorns_target')
