@@ -48,10 +48,23 @@ class VanillaSkillTree(SkillTree):
         self.selected_name = tk.Label(control)
         place(self.selected_name, x=70, y=5, width=413, height=20)
         self.slider_value = tk.IntVar()
-        self.level_scale = tk.Scale(control, from_=0, to=20, orient='horizontal', showvalue=False, tickinterval=1,
+        self.level_scale = tk.Scale(control, from_=0, to=20, orient='horizontal', showvalue=False, tickinterval=0,
                                     sliderlength=px(12), highlightthickness=0, variable=self.slider_value,
                                     command=self._set_current)
         place(self.level_scale, x=70, y=59, width=411)
+        ticks = tk.Canvas(control, bd=0, highlightthickness=0, bg=control.cget('bg'), height=px(6))
+        place(ticks, x=70, y=79, width=411, height=6)
+        ticks._vanilla_he_role = 'art'
+
+        def draw_ticks(event):
+            ticks.delete('all')
+            margin = px(2) + px(12) // 2
+            span = event.width - 2 * margin
+            for step in range(21):
+                x = margin + round(span * step / 20)
+                ticks.create_line(x, 0, x, px(5), fill='#404040')
+
+        ticks.bind('<Configure>', draw_ticks)
         batch = tk.Frame(footer, relief='groove', bd=1)
         place(batch, x=504, y=0, width=136, height=98)
         self.batch_level = tk.Spinbox(batch, from_=0, to=255, width=4, justify='center')

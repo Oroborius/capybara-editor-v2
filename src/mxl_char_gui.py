@@ -443,7 +443,8 @@ class CharacterWindow(StatEditMixin):
         sb = ttk.Scrollbar(right, orient='vertical', command=self.preview.yview)
         self.preview.configure(yscrollcommand=sb.set)
         self.preview.pack(side='left', fill='both', expand=True)
-        sb.pack(side='left', fill='y')
+        if not self.vanilla_he:                      # the Hero Editor's description box has no scrollbar
+            sb.pack(side='left', fill='y')
         setup_detail_tags(self.preview)
         if self.vanilla_he:
             for tag in ('title', 'sub', 'section'):
@@ -456,6 +457,7 @@ class CharacterWindow(StatEditMixin):
         self.panel = PreviewPanel(self.preview, PreviewHost(self.app))
         if self.vanilla_he:
             V.role(self.preview, 'description')
+            self._blank_description()
             self.preview.configure(width=32, height=19, bd=2, relief='sunken', pady=2, padx=4)
             self.preview.configure(height=1)
             footer = ttk.Frame(self.inv_right)
@@ -477,10 +479,17 @@ class CharacterWindow(StatEditMixin):
             controls.pack(fill='x')
             actions = ttk.LabelFrame(controls, text='Item Deletion', padding=2)
             actions.pack(side='left', anchor='n', fill='x', expand=True)
-            for target in ('ALL', 'Gear', 'Inventory', 'Stash', 'Cube', 'Merc', 'Belt'):
+            finer = tk.Menu(actions, tearoff=False)
+            for target in ('Gear', 'Inventory', 'Merc', 'Belt'):
+                finer.add_command(label=f'Delete all in "{target}"',
+                                  command=lambda key=target: delete_inventory(self, key))
+            for target in ('ALL', 'Person', 'Stash', 'Cube', 'Merc/Belt'):
                 text = 'ALL Items' if target == 'ALL' else f'All in "{target}"'
-                ttk.Button(actions, text=text, style='Inventory.TButton', width=11,
-                           command=lambda key=target: delete_inventory(self, key)).pack(fill='x')
+                button = ttk.Button(actions, text=text, style='Inventory.TButton', width=11,
+                                    command=lambda key=target: delete_inventory(self, key))
+                button.pack(fill='x')
+                button.bind('<ButtonRelease-3>', lambda event: V.popup(finer, event))
+            actions.bind('<ButtonRelease-3>', lambda event: V.popup(finer, event))
             decode = ttk.LabelFrame(controls, text='Item Decode', padding=2)
             decode.pack(side='left', anchor='n', padx=(3, 0))
             self.he_decode_version = V.decode_version(self.ch.version)
@@ -601,6 +610,27 @@ class CharacterWindow(StatEditMixin):
             self.scroll.refresh()
         except (tk.TclError, AttributeError) as e:
             print('character inventory fit:', e)
+
+    def _blank_description(self):
+        """The Hero Editor shows nothing in the description box until an item is chosen."""
+        box = self.preview
+        placeholder = T('detail.click', 'Click an item to see its details.').strip()
+
+        def strip(_event=None):
+            try:
+                if not box.edit_modified():
+                    return
+                box.edit_modified(False)
+                if box.get('1.0', 'end-1c').strip() == placeholder:
+                    state = str(box.cget('state'))
+                    box.configure(state='normal')
+                    box.delete('1.0', 'end')
+                    box.configure(state=state)
+                    box.edit_modified(False)
+            except tk.TclError:
+                pass
+
+        box.bind('<<Modified>>', strip, add='+')
 
     def _fit_later(self, _e=None):
         if getattr(self, '_fit_job', None) is None:
@@ -2246,6 +2276,11 @@ class CheckTree:
         self.tv.pack(side='left', fill='both', expand=True)
         sb.pack(side='right', fill='y')
         self.img = _box_images(parent)
+        self.guides = self.shown = None
+        if V.active():                               # Hero Editor look: connectors + [+]/[-] drawn into the row images
+            V.bare_items(style, 'HE.Treeview')
+            self.shown = {}                          # iid -> box image name
+            self.guides = V.Guides(self.tv, boxes=lambda iid: self.img[self.shown.get(iid, 'off')])
         self.on_change = on_change
         self.keys = {}          # iid -> key (leaves)
         self.iids = {}          # key -> iid
@@ -2256,6 +2291,8 @@ class CheckTree:
 
     def add(self, parent, text, key=None, locked=False):
         iid = self.tv.insert(parent, 'end', text=' ' + text, image=self.img['off'])
+        if self.guides:
+            self.guides.later()
         if key is not None:
             self.keys[iid] = key
             self.iids[key] = iid
@@ -2272,9 +2309,14 @@ class CheckTree:
         self.wrap.configure(bg=t['pane'])
         for k, im in self.img.items():
             _paint_box(im, k, t)
+        if self.guides:
+            self.guides.clear()
+            self.guides.refresh()
 
     def open(self, iid):
         self.tv.item(iid, open=True)
+        if self.guides:
+            self.guides.later()
 
     def leaves(self, iid):
         if iid in self.keys:
@@ -2309,7 +2351,12 @@ class CheckTree:
                 self.paint(c)
                 vals = [self.value[l] for l in self.leaves(c)]
                 img = 'on' if vals and all(vals) else ('part' if any(vals) else 'off')
-            self.tv.item(c, image=self.img[img])
+            if self.guides:
+                self.shown[c] = img
+            else:
+                self.tv.item(c, image=self.img[img])
+        if self.guides and not iid:
+            self.guides.refresh()
 
     def toggle(self, iid):
         if not iid:
@@ -2328,6 +2375,18 @@ class CheckTree:
         iid = self.tv.identify_row(ev.y)
         if not iid:
             return
+        if self.guides:
+            part, _iid = self.guides.hit(ev)
+            if part == 'expander':
+                self.tv.item(iid, open=not self.tv.item(iid, 'open'))
+                self.guides.refresh()
+                return 'break'
+            if part != 'box':
+                return None
+            self.tv.focus(iid)
+            self.tv.selection_set(iid)
+            self.toggle(iid)
+            return 'break'
         elem = self.tv.identify_element(ev.x, ev.y)
         if 'image' in elem:
             self.tv.focus(iid)

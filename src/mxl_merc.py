@@ -406,7 +406,12 @@ class MercPage:
         self.name_box.configure(font=font())
         place(self.name_box, 432, 37, 208, 22)
         classes = group('Class', 425, 70, 223, 385)
-        self.class_tree = tree = ttk.Treeview(classes, show='tree', height=18)
+        if self.vanilla_he:
+            from mxl_vanilla_he import guided
+        else:
+            guided = lambda widget: widget
+        self.class_tree = tree = guided(ttk.Treeview(classes, show='tree', height=18,
+                                                     **({'style': 'Guide.Treeview'} if self.vanilla_he else {})))
         tree.column('#0', width=174, minwidth=140)
         scroll = ttk.Scrollbar(classes, command=tree.yview)
         tree.configure(yscrollcommand=scroll.set)
@@ -417,6 +422,8 @@ class MercPage:
         for key, kind in self.types.items():
             tree.insert(modes.get(kind.diff, root), 'end', iid=f'type-{key}',
                         text=f'{kind.cls_name} · {kind.variant}')
+        if self.vanilla_he:
+            tree.guides.refresh()
         self.type_box.configure(font=font())
         place(self.type_box, 9, 372, 230, 22)
         place(self.cb_adv, 9, 398, 115, 22)

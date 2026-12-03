@@ -93,7 +93,7 @@ def vanilla_widget_palette_is_applied():
             style = make_style.return_value
             style.theme_use.assert_called_once_with('clam')
             style.configure.assert_any_call('Peach.TFrame', background='#ffe0c0')
-            style.configure.assert_any_call('Treeview', rowheight=16)
+            style.configure.assert_any_call('Treeview', rowheight=16, indent=16)
 
 
 @T.test

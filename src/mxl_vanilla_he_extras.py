@@ -2,11 +2,12 @@
 import tkinter as tk
 from tkinter import messagebox, simpledialog, ttk
 
-from mxl_vanilla_he import BLACK, allows, center_mouse, font, photo, picture, pixels, role
+from mxl_vanilla_he import BLACK, HEX_TITLE, PEACH, allows, center_mouse, font, photo, picture, pixels, role
 from mxl_char import CharError, blob_item, name_warning
 from mxl_creator import (
     FLAG_EAR, FLAG_IDENTIFIED, FLAG_RUNEWORD, FLAG_SIMPLE, NUM_SOCKETS, build_blob, decode_blob, decode_item,
 )
+from mxl_he_itempanes import MAGIC_TITLES, ItemPanes, tree_rows
 from mxl_vanilla_he_items import (
     ITEM_ERRORS, PICKED, SocketChild, picked_entry, current_extras_entry, extras_entries, replace_item,
     special_sections, write_special_sections,
@@ -256,35 +257,97 @@ def staged_header_name(ch, edits):
     return name.split(b'\0', 1)[0].decode('latin1')
 
 
+PAGE_ORIGIN = (9, 47)       # Hero Editor window x, y of the Extras page's top-left corner
+
+
+def put(widget, page, x, y, width=None, height=None):
+    """Place a widget at Hero Editor window coordinates (the Extras pages use the original's fixed layout)."""
+    options = dict(x=pixels(page, x - PAGE_ORIGIN[0])[0], y=pixels(page, y - PAGE_ORIGIN[1])[0])
+    if width:
+        options['width'] = pixels(page, width)[0]
+    if height:
+        options['height'] = pixels(page, height)[0]
+    widget.place(**options)
+    return widget
+
+
+def caption(page, text, x, y, width=None, height=None, *, justify='left', title=False, wrap=False):
+    label = tk.Label(page, text=text, justify=justify, anchor='nw' if justify == 'left' else 'ne', bd=0,
+                     padx=0, pady=0, wraplength=pixels(page, width)[0] if wrap and width else 0)
+    role(label, 'hextitle' if title else 'peach')
+    return put(label, page, x, y, width, height)
+
+
+def small_button(page, text, command, x, y, width, height=22):
+    button = tk.Button(page, text=text, command=command, font=font(), bg='#f5f5f5', activebackground='#e3e3e3',
+                       relief='raised', bd=2, padx=0, pady=0, takefocus=0)
+    return put(button, page, x, y, width, height)
+
+
+def small_button_in(parent, text, command, x, y, width, height):
+    button = tk.Button(parent, text=text, command=command, font=font(), bg='#f5f5f5', activebackground='#e3e3e3',
+                       relief='raised', bd=2, padx=0, pady=0, takefocus=0)
+    button.place(x=x, y=y, width=width, height=height)
+    return button
+
+
+def value_box(page, variable, x, y, width, height=22, *, readonly=False, grey=False, justify='center'):
+    box = tk.Entry(page, textvariable=variable, font=font(), justify=justify, relief='sunken', bd=2,
+                   disabledforeground='#707070')
+    if grey:
+        role(box, 'name')
+    if readonly:
+        box.configure(state='readonly')
+    return put(box, page, x, y, width, height)
+
+
+def stepper(page, x, y, step, show_at, span=lambda: 1):
+    """The Hero Editor's  <  [bar]  >  control: two arrow buttons around a scroll bar that moves the address."""
+    small_button(page, '<', lambda: step(-1), x, y + 2, 18, 18)
+    bar = ttk.Scrollbar(page, orient='horizontal')
+    bar.set(0.0, 0.1)
+
+    def command(kind, amount, unit=None):
+        if kind == 'scroll':
+            step(int(amount) * (8 if unit == 'pages' else 1))
+        else:
+            show_at(round(float(amount) * span()))
+    bar.configure(command=command)
+    put(bar, page, x + 20, y + 2, 66, 18)
+    small_button(page, '>', lambda: step(1), x + 88, y + 2, 18, 18)
+
+
 def character_hex(page, win):
     raw = win.ch.build()
     address, value = tk.StringVar(value='0'), tk.StringVar()
     displayed = tk.StringVar(value=str(win.ch.level))
     real = tk.StringVar(value=str(win.ch.field('level')))
-    ttk.Label(page, text='Character Hex (Plus Items as initially loaded)', style='HexTitle.TLabel').pack(anchor='w')
+    cursor = tk.StringVar(value='0')
+    caption(page, 'Character Hex (Plus Items as initially loaded)', 24, 59, 290, 16, title=True)
+    caption(page, '(NOTE: Changes are staged here; use Save Header Bytes to write them)', 297, 66, 368, 14)
     row = ttk.Entry(page, textvariable=value, font='TkFixedFont')
-    row.pack(fill='x')
+    put(row, page, 24, 80, 640, 22)
     if not allows(win, 'header'):
         row.state(['readonly'])
-    shell = ttk.Frame(page, style='Peach.TFrame')
-    shell.pack(fill='both', expand=True)
-    controls = ttk.Frame(shell, style='Peach.TFrame')
-    controls.pack(side='left', fill='both', expand=True)
-    warning = ttk.Label(controls, foreground='#b00000', wraplength=280)
-    warning.pack(anchor='w')
-    fields = tk.Listbox(shell, width=35, exportselection=False)
-    scrollbar = ttk.Scrollbar(shell, command=fields.yview)
+    caption(page, 'Left Byte Addr:', 24, 115, 80, 16)
+    caption(page, "Cursor Byte\nLoc'n to edit:", 281, 108, 72, 30, justify='right')
+    value_box(page, cursor, 355, 112, 50, readonly=True, grey=True)
+    caption(page, 'Click on Entry to the right to update Char Hex Display to begin at that location =>',
+            184, 140, 225, 30, wrap=True)
+    caption(page, 'NOTE: You can only hex edit bytes 0-764 here.', 24, 184, 380, 14)
+    caption(page, 'Bytes above this are changed by editing the Character Stats or Items, elsewhere. '
+                  'This is because info stored above this can be variable size and therefore be at a variable '
+                  'address. For reference, the hex values for the Character file as initially loaded are '
+                  'available to view, but can not be changed here.', 24, 197, 380, 68, wrap=True)
+    fields = tk.Listbox(page, exportselection=False, font=font(), activestyle='none', bd=2, relief='sunken',
+                        selectbackground='#3096fa', selectforeground='#ffffff')
+    scrollbar = ttk.Scrollbar(page, command=fields.yview)
     fields.configure(yscrollcommand=scrollbar.set)
-    scrollbar.pack(side='right', fill='y')
-    fields.pack(side='right', fill='y')
+    put(fields, page, 411, 112, 237, 212)
+    put(scrollbar, page, 648, 112, 17, 212)
     catalog = header_catalog(win.ch)
     for _start, length, label in catalog:
         fields.insert('end', f'{length} {label}')
-    nav = ttk.Frame(controls)
-    nav.pack(fill='x', pady=4)
-    ttk.Label(nav, text='Left Byte Addr').pack(side='left')
-    cursor = tk.StringVar(value='0')
-    ttk.Label(nav, textvariable=cursor).pack(side='right')
 
     def show(start):
         start = max(0, min(start, len(raw) - 1))
@@ -292,7 +355,7 @@ def character_hex(page, win):
         pending = getattr(win, 'he_header_bytes', {})
         value.set(' '.join(f'{pending.get(pos, byte):02X}'
                            for pos, byte in enumerate(raw[start:start + 301], start)))
-        cursor.set(f'Cursor Byte {start}')
+        cursor.set(str(start))
         warning.configure(text=name_warning(staged_header_name(win.ch, pending)))
 
     def navigate(step=0):
@@ -341,40 +404,43 @@ def character_hex(page, win):
             displayed.set(str(win.he_header_bytes.get(0x2B, win.ch.level)))
         navigate()
 
-    addr = ttk.Entry(nav, width=7, textvariable=address)
-    addr.pack(side='left', padx=4)
+    addr = value_box(page, address, 104, 112, 50)
+    stepper(page, 160, 112, navigate, show, lambda: len(raw))
     addr.bind('<Return>', lambda _event: navigate())
-    for label, step in (('‹', -1), ('›', 1)):
-        ttk.Button(nav, text=label, width=3, command=lambda delta=step: navigate(delta)).pack(side='left')
-    ttk.Button(controls, text='Save Header Bytes', command=write).pack(anchor='w')
+    small_button(page, 'Save Header Bytes', write, 24, 140, 120)
+    warning = role(tk.Label(page, justify='left', anchor='w', wraplength=pixels(page, 380)[0]), 'warning')
+    put(warning, page, 24, 171, 380, 12)
+
     def update_cursor(_event=None):
         try:
-            cursor.set(f'Cursor Byte {int(address.get()) + row.index(tk.INSERT) // 3}')
+            cursor.set(str(int(address.get()) + row.index(tk.INSERT) // 3))
         except ValueError:
-            cursor.set('Cursor Byte ?')
+            cursor.set('?')
 
     row.bind('<Return>', lambda _event: navigate())
     row.bind('<KeyRelease>', update_cursor)
     row.bind('<ButtonRelease-1>', update_cursor)
     fields.bind('<<ListboxSelect>>', lambda _event: fields.curselection() and show(
         catalog[fields.curselection()[0]][0]))
-    for label, variable in (('Real Char Level', real), ('Initial "Displayed" Level', displayed)):
-        ttk.Label(controls, text=label).pack(anchor='w')
-        ttk.Entry(controls, width=5, textvariable=variable, state='readonly').pack(anchor='w')
+    caption(page, 'Real Char Level:', 10, 268, 86, 16, justify='right')
+    value_box(page, real, 98, 264, 52, readonly=True, grey=True)
+    caption(page, 'Initial "Displayed" Level:', 232, 268, 115, 16, justify='right')
+    value_box(page, displayed, 351, 264, 52, readonly=True, grey=True)
+
     def refresh():
         nonlocal raw
         raw = win.ch.build()
         navigate()
 
-    hotkey_controls(controls, win, refresh)
+    hotkey_controls(page, win, refresh)
     show(0)
 
 
 def hotkey_controls(parent, win, refresh):
     from mxl_hotkeys import hotkey, mouse_skill, set_hotkey, set_mouse_skill, skill_name
 
-    controls = ttk.Frame(parent)
-    controls.pack(anchor='w', pady=4)
+    controls = ttk.Frame(parent, style='Peach.TFrame')
+    put(controls, parent, 24, 303, 380, 24)
     names = ['Left', 'Right', *(f'F{i}' for i in range(1, 9))]
     slots = ttk.Combobox(controls, values=names, state='readonly', width=5)
     skills = [(None, 'Unassigned'), *((sid, f'{sid} {skill_name(win.data, sid)}')
@@ -456,8 +522,19 @@ def fill_item_list(widget, win, entries):
     from mxl_rc_menu import clean_name
 
     widget.delete(0, 'end')
+    totals = {}
     for entry, owner in entries:
-        widget.insert('end', f'{len(entry.blob)} {_area(entry, owner)}: {clean_name(win, entry)}')
+        if isinstance(owner, SocketChild):
+            key = bytes(owner.parent.blob)
+            totals[key] = totals.get(key, 0) + len(entry.blob)
+    for entry, owner in entries:
+        size = len(entry.blob)
+        if isinstance(owner, SocketChild):
+            where = f'({owner.index + 1})Socketed in {_area(owner.parent, owner.owner)}'
+            widget.insert('end', f'{size} {where}: {clean_name(win, entry)}')
+            continue
+        total = f' (Total={size + totals[bytes(entry.blob)]})' if bytes(entry.blob) in totals else ''
+        widget.insert('end', f'{size}{total} {_area(entry, owner)}: {clean_name(win, entry)}')
     if entries:
         widget.selection_set(0)
 
@@ -512,24 +589,30 @@ def apply_staged_binary(win):
 
 
 def binary_compare(page, win, entries):
-    ttk.Label(page, text='Item "Reverse" Binary Comparison', style='HexTitle.TLabel').grid(row=0, column=0, sticky='w')
-    ttk.Label(page, text='Bits are shown in reverse byte order.', style='HexTitle.TLabel').grid(row=1, column=0, sticky='w')
-    page.columnconfigure(0, weight=1)
+    caption(page, 'Item "Reverse" Binary Comparison', 18, 59, 300, 16, title=True)
+    example = role(tk.Label(page, text='e.g. "JM0.." = 0x 4A 4D 30 .. = .. 00110000 01001101', anchor='w',
+                            relief='sunken', bd=2), 'hextitle')
+    put(example, page, 18, 73, 394, 22)
     states = []
     lists = []
     for index in range(2):
         address, text = tk.StringVar(), tk.StringVar()
-        items = item_list(page, win, entries, 4)
+        top = (75, 212)[index]
+        items = tk.Listbox(page, exportselection=False, font=font(), activestyle='none', bd=2, relief='sunken',
+                           selectbackground='#3096fa', selectforeground='#ffffff')
+        fill_item_list(items, win, entries)
+        bar = ttk.Scrollbar(page, command=items.yview)
+        items.configure(yscrollcommand=bar.set)
+        height = (76, 112)[index]
+        put(items, page, 420, top, 230, height)
+        put(bar, page, 650, top, 17, height)
         lists.append(items)
-        items.grid(row=2 + 3 * index, column=1, rowspan=2, sticky='nsew')
-        nav = ttk.Frame(page, style='Peach.TFrame')
-        nav.grid(row=3 + 3 * index, column=0, sticky='sw')
-        ttk.Label(nav, text='Left Byte Addr', style='Peach.TLabel').pack(side='left')
-        offset = ttk.Entry(nav, width=6, textvariable=address)
-        offset.pack(side='left')
+        caption(page, 'Click on Entry to\nupdate Item\nBinary Display:', 328, top + 32, 89, 42, justify='right')
+        caption(page, 'Left Byte Addr:', 20, (140, 214)[index], 70, 16)
+        offset = value_box(page, address, 92, (136, 210)[index], 70)
         row = ttk.Entry(page, textvariable=text, font='TkFixedFont',
                         state='readonly' if not index or not allows(win, 'item') else 'normal')
-        row.grid(row=4 + 3 * index, column=0, columnspan=2, sticky='ew', pady=3)
+        put(row, page, 16, (160, 185)[index], 650, 20)
 
         def show(step=0, items=items, address=address, text=text, index=index):
             sel = items.curselection()
@@ -556,19 +639,23 @@ def binary_compare(page, win, entries):
 
         states.append(None)
         offset.bind('<Return>', lambda _event, redraw=show: redraw())
-        for label, step in (('‹', -1), ('›', 1)):
-            ttk.Button(nav, text=label, width=3, command=lambda d=step, redraw=show: redraw(d)).pack(side='left')
+        stepper(page, 172, (136, 210)[index], lambda d, redraw=show: redraw(d),
+                lambda at, redraw=show, box=address: (box.set(str(max(1, at))), redraw()),
+                lambda i=index: len(states[i][1].blob) if states[i] else 1)
         items.bind('<<ListboxSelect>>', lambda _event, redraw=show: redraw())
         show()
         if not index:
             first = show
-    controls = ttk.Frame(page, style='Peach.TFrame')
-    controls.grid(row=9, column=0, columnspan=2, sticky='w')
-    for label, step in (('Incr Both', 1), ('Decr Both', -1)):
-        ttk.Button(controls, text=label, command=lambda d=step: (first(d), show(d))).pack(side='left')
     count = tk.StringVar(value='0')
-    ttk.Entry(controls, width=5, textvariable=count).pack(side='left', padx=3)
-    cursor = tk.StringVar(value='Cursor Bit Loc’n 0')
+    cursor = tk.StringVar()
+    group = role(tk.LabelFrame(page, text=' Insert / Remove Bits (left of cursor): ', bd=2,
+                               relief='groove', labelanchor='nw'), 'peach')
+    put(group, page, 88, 250, 250, 50)
+    caption(page, "Cursor Bit Loc'n\n(right of cursor):", 226, 208, 104, 30, justify='right')
+    value_box(page, cursor, 333, 208, 62, readonly=True, grey=True)
+    cursor.set('0')
+    for label, step in (('Incr Both', 1), ('Decr Both', -1)):
+        small_button(page, label, lambda d=step: (first(d), show(d)), (20, 74)[step < 0], 105, (54, 56)[step < 0])
     def stage(text, _position=None):
         if states[1] is None or not allows(win, 'item'):
             return False
@@ -581,8 +668,9 @@ def binary_compare(page, win, entries):
 
     bind_overwrite(row, text, '01', stage)
     row.bind('<KeyRelease>', lambda _event: cursor.set(
-        f'Cursor Bit Loc’n {len("".join(text.get()[row.index(tk.INSERT):].split()))}'))
-    ttk.Label(page, textvariable=cursor, style='Peach.TLabel').grid(row=8, column=0, sticky='w')
+        str(len("".join(text.get()[row.index(tk.INSERT):].split())))))
+    row.bind('<ButtonRelease-1>', lambda _event: cursor.set(
+        str(len("".join(text.get()[row.index(tk.INSERT):].split())))))
 
     def shift(insert):
         if not allows(win, 'item'):
@@ -631,10 +719,11 @@ def binary_compare(page, win, entries):
         show()
 
     row.bind('<Return>', lambda _event: show())
-    for label, callback in (('Remove Bits', lambda: shift(False)), ('Insert Bits', lambda: shift(True)),
-                            ('Save Binary Item', write)):
-        ttk.Button(controls, text=label, command=callback).pack(side='left', padx=2)
-
+    small_button(page, 'Remove Bits', lambda: shift(False), 98, 268, 84)
+    value_box(page, count, 192, 268, 32)
+    small_button(page, 'Insert Bits', lambda: shift(True), 234, 268, 84)
+    small_button(page, 'Save Binary Item', write, 140, 105, 100)
+    caption(page, '(NOTE: Changes are staged; use Save Binary Item to write them)', 34, 309, 360, 14)
 
     def refresh(updated):
         entries[:] = updated
@@ -644,6 +733,11 @@ def binary_compare(page, win, entries):
         show()
 
     return refresh
+
+
+def guided(tree):
+    from mxl_vanilla_he import guided as apply_guides
+    return apply_guides(tree)
 
 
 def browse_attributes(parent, choices, select, anchor=None):
@@ -665,7 +759,7 @@ def browse_attributes(parent, choices, select, anchor=None):
         w = max(anchor.winfo_width(), 320)
         h = min(380, max(200, anchor.winfo_screenheight() - y - 40))
         top.geometry(f'{w}x{h}+{x}+{y}')
-    tree = ttk.Treeview(top, show='tree', selectmode='browse')
+    tree = guided(ttk.Treeview(top, show='tree', selectmode='browse', style='Guide.Treeview'))
     tree.pack(side='left', fill='both', expand=True)
     scroll = ttk.Scrollbar(top, command=tree.yview)
     scroll.pack(side='right', fill='y')
@@ -687,6 +781,7 @@ def browse_attributes(parent, choices, select, anchor=None):
     extra = [sid for sid in names if sid not in shown]
     if extra:
         fill(tree.insert(root, 'end', text='Other game attributes'), extra)
+    tree.guides.refresh()
 
     def choose(_event=None):
         entry = next(iter(tree.selection()), None)
@@ -700,7 +795,7 @@ def browse_attributes(parent, choices, select, anchor=None):
     if anchor is not None:                      # a drop-down: one click on an attribute picks it
         def click(event):
             row = tree.identify_row(event.y)
-            if row in items and tree.identify_element(event.x, event.y) != 'Treeitem.indicator':
+            if row in items and tree.guides.hit(event)[0] != 'expander':
                 tree.selection_set(row)
                 choose()
         tree.bind('<ButtonRelease-1>', click)
@@ -777,8 +872,8 @@ def move_attribute(rows, index, delta):
     return sum(end - begin for begin, end in chunks[:other]) + index - start
 
 
-def item_preview(parent):
-    width, height = pixels(parent, 76, 94)
+def item_preview(parent, size=(76, 94)):
+    width, height = pixels(parent, *size)
     canvas = tk.Canvas(parent, width=width, height=height, bd=1, relief='sunken',
                        highlightthickness=0, bg='#211e1a')
     artwork = picture('pickup')
@@ -789,7 +884,7 @@ def item_preview(parent):
     return canvas
 
 
-class ItemEdit:
+class ItemEdit(ItemPanes):
     GROUPS = {
         'Basic1': ('flags', *BASIC_FLAGS, 'version'),
         'Location - View Only': ('location', 'equipped', 'x', 'y', 'panel'),
@@ -843,7 +938,7 @@ class ItemEdit:
         middle = ttk.Frame(outer, style='Peach.TFrame')
         middle.pack(side='left', fill='y', padx=4)
         ttk.Label(middle, text='Item Attributes (in order)', style='Peach.TLabel').pack(anchor='w')
-        self.tree = ttk.Treeview(middle, show='tree', selectmode='browse', height=9)
+        self.tree = guided(ttk.Treeview(middle, show='tree', selectmode='browse', height=9, style='Guide.Treeview'))
         self.tree.column('#0', width=pixels(page, 172)[0])
         self.tree.pack(fill='both', expand=True)
         ttk.Button(middle, text='Save Modified Item', command=self.save).pack(fill='x')
@@ -910,26 +1005,29 @@ class ItemEdit:
         self.preview.itemconfigure('item', image=self.preview_image or '')
 
     def rebuild(self, selected):
+        opened = {iid for iid in self.walk('') if self.tree.item(iid, 'open')}
         self.tree.delete(*self.tree.get_children())
-        for group in (*self.GROUPS, *self.MAGIC):
-            self.tree.insert('', 'end', iid=group, text=group)
-            key = self.MAGIC.get(group)
-            fields = self.GROUPS.get(group, ())
-            for field in fields:
-                if field in self.record or field in BASIC_FLAGS and self.record:
-                    self.tree.insert(group, 'end', iid=f'{group}:{field}', text=field.replace('_', ' ').title())
-            if key and self.magic_available(group):
-                stats = self.record.get(key, ())
-                for number, (start, _) in enumerate(attribute_groups(stats), 1):
-                    self.tree.insert(group, 'end', iid=f'{group}:{start}', text=f'Magic Attribute {number}')
-                self.tree.insert(group, 'end', iid=f'{group}:{len(stats)}', text='Add Magic Attribute')
-        parent = selected.split(':')[0]
-        self.tree.item(parent, open=True)
+        for iid, parent, text in tree_rows(self.slot_iids(), len(self.MAGIC)):
+            self.tree.insert(parent, 'end', iid=iid, text=text)
+        for iid in opened:
+            if self.tree.exists(iid):
+                self.tree.item(iid, open=True)
+        selected = self.canonical(selected)
         if not self.tree.exists(selected):
-            selected = parent
+            selected = selected.split(':')[0]
+        parent = self.tree.parent(selected)
+        while parent:                                   # the chosen node is shown, its groups opened
+            self.tree.item(parent, open=True)
+            parent = self.tree.parent(parent)
+        self.tree.guides.refresh()
         self.tree.selection_set(selected)
         self.tree.see(selected)
         self.display()
+
+    def walk(self, node):
+        for child in self.tree.get_children(node):
+            yield child
+            yield from self.walk(child)
 
     def magic_available(self, group):
         if self.record.get('flags', FLAG_SIMPLE) & (FLAG_SIMPLE | FLAG_EAR):
@@ -940,7 +1038,7 @@ class ItemEdit:
             return bool(self.record['flags'] & FLAG_RUNEWORD)
         return True
 
-    def stage_quality(self, quality):
+    def stage_quality(self, quality, keep=None):
         from mxl_rc_menu import _creator_for, _quality_to
 
         if not allows(self.win, 'item'):
@@ -949,9 +1047,8 @@ class ItemEdit:
         data = self.win.data
         code = self.record['code']
         pick = pick2 = None
-        target = {'low': 'subquality', 'superior': 'subquality', 'magic': 'prefix',
-                  'set': 'set_unique_id', 'unique': 'set_unique_id',
-                  'rare': 'rare_names', 'crafted': 'rare_names'}.get(quality)
+        target = {'low': 'low', 'superior': 'superior', 'magic': 'prefix', 'set': 'set', 'unique': 'unique',
+                  'rare': 'name1', 'crafted': 'name1'}.get(quality)
         if quality in ('set', 'unique'):
             rows = creator.set_items() if quality == 'set' else creator.uniques()
             # the set / unique of this base first, else the first one (any base works, like Hero Editor 1.04)
@@ -970,9 +1067,9 @@ class ItemEdit:
             return
         self.record = record
         self.dirty = True
-        self.rebuild(f'Quality:{target}' if target else 'Quality')
+        self.rebuild(keep or (f'Quality:{target}' if target else 'Quality'))
 
-    def select_base(self):
+    def select_base(self, code=None):
         from mxl_creator import FLAG_PERSONALIZED, FLAG_SOCKETED
         from mxl_rc_menu import _ask_pick, _creator_for
 
@@ -1020,6 +1117,8 @@ class ItemEdit:
             self.record, self.dirty = record, True
             self.rebuild('Item Code:code')
 
+        if code is not None:
+            return swap(code)
         _ask_pick(self.page, 'Base type', [(base.code, creator.display_name(base.code))
                                          for base in creator.bases() if base.code != 'ear '], swap)
 
@@ -1027,8 +1126,7 @@ class ItemEdit:
         for widget in self.details.winfo_children():
             widget.destroy()
         selected = next(iter(self.tree.selection()), 'Basic1')
-        group, _, field = selected.partition(':')
-        self.details.configure(text=f'{group}:')
+        self.caption(f'{selected.split(":")[0]}:')
         self.offsets.clear()
         if not self.record:
             self.offset.set('?')
@@ -1036,85 +1134,14 @@ class ItemEdit:
                 ttk.Label(self.details, text=self.decode_error, wraplength=200).pack(anchor='w')
             return
         try:
-            blob = encode_modified(self.record, self.children, self.win.data) if self.dirty else self.original
-            decode_item(blob, self.win.data, offsets=self.offsets)
+            decode_item(self.work_blob(), self.win.data, offsets=self.offsets)
         except ITEM_ERRORS:
             self.offsets.clear()
-        offset_key = self.MAGIC.get(group, field or self.GROUPS.get(group, ('',))[0])
-        if group in self.MAGIC and field:
-            offset_key += ':' + field
-        bit_offset = 16 + BASIC_FLAGS[field][0] if field in BASIC_FLAGS else self.offsets.get(offset_key, '?')
-        self.offset.set(str(bit_offset))
-        if group in self.MAGIC:
-            if field:
-                self.magic_slot(group, int(field))
-            else:
-                from mxl_statnames import vanilla_stat_value
-                self.show_list(vanilla_stat_value(self.win.data, s['id'], s.get('param'), s['value'])
-                               for s in self.record.get(self.MAGIC[group], ()))
-            return
-        if not field:
-            lines = [f'{key.replace("_", " ").title()}: {self.record[key]}'
-                     for key in self.GROUPS[group] if key in self.record]
-            self.show_list(lines)
-            return
-        if field in BASIC_FLAGS:
-            start, bits = BASIC_FLAGS[field]
-            value = self.record['flags'] >> start & ((1 << bits) - 1)
-            if field in STRUCTURAL_FLAGS:
-                ttk.Label(self.details, text='Yes' if value else 'No').pack(anchor='w')
-                ttk.Button(self.details, text='Clear Flag' if value else 'Set Flag',
-                           command=lambda: self.stage_structural_flag(field, not value)).pack(anchor='w')
-                return
-            selected = tk.IntVar(self.details, value=value)
-
-            def apply_flag():
-                mask = ((1 << bits) - 1) << start
-                self.stage_field('flags', self.record['flags'] & ~mask | selected.get() << start)
-
-            if bits == 1:
-                ttk.Checkbutton(self.details, text=field.replace('_', ' ').title(), variable=selected,
-                                command=apply_flag).pack(anchor='w')
-            else:
-                ttk.Spinbox(self.details, textvariable=selected, from_=0, to=(1 << bits) - 1,
-                            width=7, state='readonly', command=apply_flag).pack(anchor='w')
-            return
-        value = self.record[field]
-        if field == 'code' and value != 'ear ':
-            ttk.Button(self.details, text='Choose Base Type…', command=self.select_base).pack(anchor='w')
-        if field in ('rare_names', 'rare_affixes'):
-            self.rare_fields(field, value)
-            return
-        choices = self.field_choices(field)
-        if choices:
-            values = {f'{label} [{key if key is not None else "default"}]': key for key, label in choices}
-            selector = ttk.Combobox(self.details, values=tuple(values), state='readonly', width=25)
-            selector.set(next((label for label, key in values.items() if key == value), str(value)))
-            selector.pack(fill='x')
-            ttk.Button(self.details, text='Apply Selection', command=lambda: self.stage_field(
-                field, values[selector.get()]) if selector.get() in values else None).pack(anchor='w')
-        if group == 'Location - View Only' or field in ('quality', 'socketed_count', 'code') or (
-                not isinstance(value, int) and field not in ('personalized_name', 'ear_name')):
-            if not choices:
-                ttk.Label(self.details, text=str(value)).pack(anchor='w')
-            return
-        field_value = tk.StringVar(value=str(value))
-        ttk.Entry(self.details, textvariable=field_value, width=12).pack(anchor='w')
-
-        def stage():
-            try:
-                text = field_value.get()
-                if field in ('personalized_name', 'ear_name'):
-                    if not (2 <= len(text) <= 15 and text.isascii() and text.isprintable()):
-                        raise ValueError('Enter 2–15 printable ASCII characters.')
-                    parsed = text
-                else:
-                    parsed = int(text, 0)
-                self.stage_field(field, parsed)
-            except ITEM_ERRORS as error:
-                self.error(error)
-
-        ttk.Button(self.details, text='Apply Value', command=stage).pack(anchor='w')
+        self.offset.set(str(self.node_offset(selected)))
+        try:
+            self.pane(selected)
+        except ITEM_ERRORS as error:
+            ttk.Label(self.details, text=str(error), wraplength=200).pack(anchor='w')
 
     def stage_structural_flag(self, field, enabled):
         from mxl_creator import FLAG_PERSONALIZED, FLAG_SOCKETED
@@ -1185,22 +1212,32 @@ class ItemEdit:
         self.record, self.dirty = record, True
         self.rebuild(f'Basic1:{field}')
 
-    def stage_field(self, field, value):
+    def stage_field(self, field, value, *, redraw=True, quiet=False):
+        return self.stage_fields({field: value}, redraw=redraw, quiet=quiet)
+
+    def stage_fields(self, updates, *, redraw=True, quiet=False, drop=()):
+        """Buffer edits of several record fields at once (nothing is saved before Save Modified Item). False when
+        the item would no longer encode: the record is left as it was (quiet: without a message)."""
         if not allows(self.win, 'item'):
-            return
-        record = dict(self.record, **{field: value})
+            return False
+        record = dict(self.record, **updates)
+        for key in drop:
+            record.pop(key, None)
         try:
-            if field == 'flags':
+            if 'flags' in updates:
                 structural = sum(1 << BASIC_FLAGS[key][0] for key in STRUCTURAL_FLAGS)
-                if (value ^ self.record[field]) & structural:
+                if (updates['flags'] ^ self.record['flags']) & structural:
                     raise ValueError('Use the specific editing commands to change structural item flags.')
             encode_modified(record, self.children, self.win.data)
         except ITEM_ERRORS as error:
-            self.error(error)
-            return
+            if not quiet:
+                self.error(error)
+            return False
         self.record = record
         self.dirty = True
-        self.display()
+        if redraw:
+            self.display()
+        return True
 
     def field_choices(self, field):
         if field == 'ear_class':
@@ -1238,41 +1275,9 @@ class ItemEdit:
         return [(0, 'No affix'), *((key, label) for key, label, _ in
                                   creator.affix_choices('magic' + field, code, ilvl))]
 
-    def rare_fields(self, field, values):
-        from mxl_rc_menu import _ask_pick, _creator_for
-
-        creator = _creator_for(self.win)
-        code = self.record['code']
-        if field == 'rare_names':
-            names = creator.rare_name_choices(code)
-            choices = (
-                [(creator.rare_names_stored((key, 0))[0], name) for key, name in names['rareprefix']],
-                [(creator.rare_names_stored((0, key))[1], name) for key, name in names['raresuffix']],
-            )
-        else:
-            choices = tuple(
-                [(None, 'No affix'), *((key, label) for key, label, _ in
-                                      creator.affix_choices('magic' + kind, code, self.record['ilvl'], rare=True))]
-                for kind in ('prefix', 'suffix')
-            ) * 3
-
-        def pick(index, options, caption):
-            def apply(value):
-                edited = list(values)
-                edited[index] = value
-                self.stage_field(field, edited)
-            _ask_pick(self.details, caption, options, apply)
-
-        for index, value in enumerate(values):
-            options = choices[index]
-            kind = 'Prefix' if index % 2 == 0 else 'Suffix'
-            caption = kind if field == 'rare_names' else f'{kind} {index // 2 + 1}'
-            name = dict(options).get(value, str(value))
-            ttk.Button(self.details, text=f'{caption} · {name}',
-                       command=lambda i=index, o=options, c=caption: pick(i, o, c)).pack(fill='x')
-
     def show_list(self, lines):
-        view = tk.Listbox(self.details, width=28, height=8)
+        view = tk.Listbox(self.details, width=28, height=8, font=font(), bg='white', relief='sunken', bd=2,
+                          activestyle='none', exportselection=False)
         scrollbar = ttk.Scrollbar(self.details, command=view.yview)
         view.configure(yscrollcommand=scrollbar.set)
         scrollbar.pack(side='right', fill='y')
@@ -1290,23 +1295,22 @@ class ItemEdit:
         data = self.win.data
         key = self.MAGIC[group]
         rows = self.record.setdefault(key, [])
+        old_length = len(rows)
         current = rows[index] if index < len(rows) else None
         end = dict(attribute_groups(rows)).get(index, index)
         choices = [(sid, label) for sid, label in _creator_for(self.win).stat_choices()
                    if sid not in FOLLOWERS or (current and current['id'] == sid)]
         labels = [label for _sid, label in choices]
-        attribute = ttk.Combobox(self.details, values=labels, state='readonly', width=25)
-        attribute.pack(fill='x')
+        attribute = ttk.Combobox(self.details, values=labels, state='readonly', width=25)   # holds the chosen stat
 
-        def pick(sid):
+        def pick(sid):                          # a click in the attribute tree buffers the attribute at once
+            if sid is None:
+                return stage(True)
             attribute.current(next(index for index, (key, _label) in enumerate(choices) if key == sid))
             configure()
+            stage()
 
-        def drop(_event=None):                  # the drop-down is the attribute tree (groups with arrows)
-            browse_attributes(self.details, choices, pick, anchor=attribute)
-            return 'break'
-        for seq in ('<Button-1>', '<Down>', '<space>'):
-            attribute.bind(seq, drop)
+        self.attribute_tree(choices, current['id'] if current else None, pick)
         value = ttk.Combobox(self.details, width=12)
         param = ttk.Combobox(self.details, width=25)
         params = {}
@@ -1373,12 +1377,14 @@ class ItemEdit:
             raw = (current.get('param') or 0) if same else 0
             skill = sid != 188 and param_kind(sid) == 'skill'
             level.configure(state='normal' if skill else 'disabled')
+            if not skill:
+                skill_level.set('Unused')
             if skill:
                 skill_level.set(str(raw & 63 if same else 1))
                 raw >>= 6
             param.set(next((name for name, val in params.items() if val == raw), str(raw)) if bits else 'Unused')
 
-        def stage(remove=False):
+        def stage(remove=False, redraw=True):
             if not allows(self.win, 'item'):
                 return
             try:
@@ -1426,17 +1432,24 @@ class ItemEdit:
                     else:
                         self.record['set_mask'] &= ~bit
                 self.dirty = True
-                self.rebuild(f'{group}:{index}')
+                if redraw:
+                    self.rebuild(f'{group}:{min(index, old_length)}')
             except ITEM_ERRORS as error:
                 self.error(error)
 
-        for title, widget in (('Value', value), ('Parameter', param), ('Skill Level', level)):
-            ttk.Label(self.details, text=title).pack(anchor='w')
+        def edited(_event=None):                # a value / parameter / level changed: buffered, no redraw
+            if attribute.current() >= 0 and current is not None:
+                stage(redraw=False)
+
+        param.pack(fill='x')
+        for title, widget in (('Level', level), ('Value', value)):
+            ttk.Label(self.details, text=title, style='Peach.TLabel').pack(anchor='w')
             widget.pack(fill='x')
         extra.pack(fill='x')
-        apply_button = ttk.Button(self.details, text='Apply Attribute', command=stage)
-        apply_button.pack(anchor='w')
-        ttk.Button(self.details, text='Clear Attribute', command=lambda: stage(True)).pack(anchor='w')
+        apply_button = extra                    # optional rows are packed before this anchor
+        for widget in (value, param, level, charges, span):
+            for sequence in ('<<ComboboxSelected>>', '<Return>', '<FocusOut>'):
+                widget.bind(sequence, edited, add='+')
         attribute.bind('<<ComboboxSelected>>', configure)
         if current:
             match = next((i for i, (sid, _label) in enumerate(choices) if sid == current['id']), None)
@@ -1764,20 +1777,29 @@ def create_items(page, win):
     from mxl_newchar import NewCharError, create_reference_clone, open_dialog
     from mxl_rc_menu import _creator_for
     creator = _creator_for(win)
-    tree = ttk.Treeview(page, show='tree', height=11, selectmode='browse')
-    tree.column('#0', width=175)
-    tree.pack(side='left', fill='y')
+
+    def group(text, x, y, width, height):
+        frame = role(tk.LabelFrame(page, text=text, bd=2, relief='groove', labelanchor='nw'), 'peach')
+        return put(frame, page, x, y, width, height)
+
+    group('Item Create', 18, 58, 188, 280)
+    group('Description', 210, 58, 292, 280)
+    tree = guided(ttk.Treeview(page, show='tree', selectmode='browse', style='Guide.Treeview'))
+    tree.column('#0', width=pixels(page, 160)[0])
+    put(tree, page, 23, 74, 178, 258)
     tree.insert('', 'end', iid='all', text='All Items')
     by_code = populate_item_tree(tree, creator)
-    description = tk.Text(page, width=24, height=8, wrap='word', state='disabled')
+    tree.guides.refresh()
+    description = tk.Text(page, wrap='word', state='disabled', font=font(), bd=2, relief='sunken')
+    put(description, page, 216, 76, 280, 256)
     options = ttk.Frame(page, style='Peach.TFrame')
-    options.pack(side='right', fill='y', padx=(4, 0))
-    description.pack(side='left', fill='both', expand=True, padx=(4, 0))
+    put(options, page, 508, 58, 164, 280)
     code = tk.StringVar()
-    ttk.Label(options, text='Type Code', style='Peach.TLabel').pack(anchor='w')
-    field = ttk.Entry(options, textvariable=code, width=9)
-    field.pack(anchor='w')
-    preview = item_preview(options)
+    group_code = role(tk.LabelFrame(options, text='Type Code:', bd=2, relief='groove'), 'peach')
+    group_code.place(x=pixels(page, 7)[0], y=0, width=pixels(page, 66)[0], height=pixels(page, 38)[0])
+    field = tk.Entry(group_code, textvariable=code, font=font(), justify='center', relief='sunken', bd=2)
+    field.place(x=pixels(page, 3)[0], y=0, width=pixels(page, 54)[0], height=pixels(page, 20)[0])
+    preview = item_preview(options, (78, 124))
 
     def select(_event=None):
         chosen = next(iter(tree.selection()), '')
@@ -1822,18 +1844,22 @@ def create_items(page, win):
 
     tree.bind('<<TreeviewSelect>>', select)
     field.bind('<Return>', lookup)
-    ttk.Button(options, text='Save New Item To PickedUp', command=save).pack(fill='x', pady=4)
-    preview.pack(anchor='e')
+    px = lambda n: pixels(page, n)[0]
+    pick = tk.Button(options, text='Save New Item To PickedUp', command=save, font=font(), bg='#f5f5f5',
+                     activebackground='#e3e3e3', relief='raised', bd=2, wraplength=px(56), justify='center',
+                     takefocus=0)
+    pick.place(x=px(6), y=px(46), width=px(68), height=px(94))
+    preview.place(x=px(80), y=px(8))
     ttk.Button(options, text='Item Creator', command=lambda: CreatorWindow(
-        win.app, target=lambda blob: put_picked_up(win, blob), target_label='Picked Up', data=win.data)).pack(fill='x')
-    new = ttk.LabelFrame(options, text='Create New Character')
-    new.pack(fill='x', pady=4)
-    for label, version, row, col in (
-        ('V1.03', 71, 0, 0), ('V1.07', 87, 0, 1), ('V1.09D', 92, 1, 0), ('V1.10s beta', 95, 1, 1),
-        ('V1.10/V1.11/V1.12/V1.13', 96, 2, 0),
+        win.app, target=lambda blob: put_picked_up(win, blob), target_label='Picked Up', data=win.data)).place(
+        x=px(80), y=px(136), width=px(78), height=px(20))
+    new = role(tk.LabelFrame(options, text='Create New Character:', bd=2, relief='groove'), 'peach')
+    new.place(x=px(4), y=px(164), width=px(156), height=px(116))
+    for label, version, x, y, w in (
+        ('V1.03', 71, 3, 2, 72), ('V1.07', 87, 78, 2, 72), ('V1.09D', 92, 3, 26, 72), ('V1.10s beta', 95, 78, 26, 72),
+        ('V1.10/V1.11/V1.12/V1.13', 96, 3, 50, 147),
     ):
-        ttk.Button(new, text=label, command=lambda v=version: open_dialog(win.app, initial_version=v)).grid(
-            row=row, column=col, columnspan=2 if row == 2 else 1, sticky='ew')
+        small_button_in(new, label, lambda v=version: open_dialog(win.app, initial_version=v), px(x), px(y), px(w), px(20))
     def clone():
         try:
             path = create_reference_clone(win.app)
@@ -1846,7 +1872,7 @@ def create_items(page, win):
         page.winfo_toplevel().destroy()
         win.app.select_character(name, win.app.view.get())
 
-    ttk.Button(new, text='V1.12 Clone', command=clone).grid(row=3, column=0, columnspan=2, sticky='ew')
+    small_button_in(new, 'V1.12 Clone', clone, px(3), px(74), px(147), px(20))
 
 
 def ear_blob(win, name, cls, level):

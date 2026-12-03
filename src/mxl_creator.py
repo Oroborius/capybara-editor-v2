@@ -567,6 +567,7 @@ def _decode_item(blob, data, *, offsets=None, no_realm=False):
     if flags & FLAG_SIMPLE:
         mark('socketed_count')
         r['socketed_count'] = br.read(1)
+        mark('end')
         return r, 2 + (br.pos + 7) // 8
     mark('socketed_count')
     r['socketed_count'] = br.read(SOCKETED_COUNT_BITS)
@@ -666,6 +667,7 @@ def _decode_item(blob, data, *, offsets=None, no_realm=False):
         r['stats_runeword'] = read_stats('stats_runeword')
     if hasattr(data, 'rec_read_end'):
         data.rec_read_end(br, r)
+    mark('end')
     return r, 2 + (br.pos + 7) // 8
 
 

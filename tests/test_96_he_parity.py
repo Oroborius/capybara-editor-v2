@@ -109,7 +109,7 @@ def vanilla_extras_tools_and_binary_order():
 
     def labels(widget):
         for child in widget.winfo_children():
-            if child.winfo_class() == 'TButton':
+            if child.winfo_class() in ('TButton', 'Button'):
                 yield str(child.cget('text'))
             yield from labels(child)
 
@@ -128,7 +128,7 @@ def vanilla_extras_tools_and_binary_order():
         T.pump(3)
         options = next(child for child in create.winfo_children() if child.winfo_class() == 'TFrame')
         save = next(child for child in options.winfo_children()
-                    if child.winfo_class() == 'TButton' and child.cget('text') == 'Save New Item To PickedUp')
+                    if child.winfo_class() in ('TButton', 'Button') and child.cget('text') == 'Save New Item To PickedUp')
         save.invoke()
         from mxl_char import blob_item
         T.eq(blob_item(win.app._capy_clip[0], win.data)['code'].strip(), 'hp1',
@@ -459,7 +459,7 @@ def extras_removes_socketed_jewels_and_refreshes_item_rows():
         T.eq(len(child_rows(editor)), 1, 'saved removal refreshes the socket rows')
         T.eq(picked_entry(win).it['code'], 'jew ', 'removed jewel goes to Picked Up')
         index, = child_rows(editor)
-        T.check('Socket 1: ' in editor.items.get(index), 'remaining jewel is renumbered')
+        T.check('(1)Socketed in ' in editor.items.get(index), 'remaining jewel is renumbered')
         editor.items.selection_clear(0, 'end')
         editor.items.selection_set(index)
         editor.load()
@@ -544,8 +544,7 @@ def vanilla_hex_nibbles_stage_before_saving():
     nb.select(tab)
     T.pump(3)
     entry = next(child for child in tab.winfo_children() if child.winfo_class() == 'TEntry')
-    shell = next(child for child in tab.winfo_children() if child.winfo_class() == 'TFrame')
-    fields = next(child for child in shell.winfo_children() if isinstance(child, tk.Listbox))
+    fields = next(child for child in tab.winfo_children() if isinstance(child, tk.Listbox))
     index = fields.get(0, 'end').index('1 Char Initial Displayed Level')
     fields.selection_set(index)
     fields.event_generate('<<ListboxSelect>>')
@@ -1909,57 +1908,48 @@ def extras_window_keeps_its_layout_at_a_bigger_text_size():
 
 @T.test
 def extras_attribute_dropdown_is_the_attribute_tree():
-    """Tester: Browse Attributes belongs in the attribute drop-down, with the same arrow groups. Clicking the box
-    opens the tree under it; an attribute picks it and closes it."""
+    """Hero Editor 1.04: a magic attribute slot shows the category tree (Not Defined, Absorb, Attack, ...) inline in
+    the right pane; a click on an attribute buffers it at once."""
     if not AVAILABLE:
         T.skip('vanilla game data or sample character is unavailable')
     import tkinter as tk
     from tkinter import ttk
+    from unittest.mock import patch
     import mxl_vanilla_he_extras as X
     win = T.chartab()
     e = next(x for x in win.ch.items if x.it.get('stats'))
-    X.open_extras(win, e, 'Magic')
+    editors = []
+    real = X.ItemEdit
+
+    def capture(*args):
+        editors.append(real(*args))
+
+    with patch('mxl_vanilla_he_extras.ItemEdit', side_effect=capture):
+        X.open_extras(win, e, 'Magic')
+    editor, = editors
     T.pump(10)
 
     def walk(w):
         for c in w.winfo_children():
             yield c
             yield from walk(c)
-    ext = next(w for w in walk(tk._default_root) if isinstance(w, tk.Toplevel) and w.title() == 'Extras')
-    tree = next(w for w in walk(ext) if isinstance(w, ttk.Treeview) and any(
-        'Magic Attribute' in str(w.item(c, 'text')) for g in w.get_children('') for c in w.get_children(g)))
-    g = next(g for g in tree.get_children('') if tree.item(g, 'text') == 'Magic')
-    tree.selection_set(tree.get_children(g)[0])
-    tree.event_generate('<<TreeviewSelect>>')
+    ext = editor.page.winfo_toplevel()
+    editor.tree.selection_set(editor.tree.get_children('Magic')[0])
+    editor.display()
     T.pump(5)
-    boxes = sorted((w for w in walk(ext) if isinstance(w, ttk.Combobox) and str(w.cget('state')) == 'readonly'
-                    and len(w.cget('values')) > 50), key=lambda w: -len(w.cget('values')))
-    T.check(boxes, 'the attribute box')
-    box = boxes[0]
+    inline = [w for w in walk(editor.details) if isinstance(w, ttk.Treeview)]
+    T.check(inline, 'the attribute category tree is inline in the right pane')
+    top = [inline[0].item(c, 'text') for c in inline[0].get_children('')]
+    T.eq(top[:3], ['Not Defined', 'Absorb', 'Attack'], 'Hero Editor category order')
     T.check(not any(isinstance(w, ttk.Button) and 'Browse Attributes' in str(w.cget('text')) for w in walk(ext)),
             'no separate Browse button')
-    before = set(walk(tk._default_root))
-    box.event_generate('<Button-1>', x=5, y=5)
-    T.pump(5)
-    pops = [w for w in walk(tk._default_root) if w not in before and isinstance(w, tk.Toplevel)]
-    T.check(pops and pops[0].overrideredirect(), 'the tree drops down under the box')
-    ptree = next(w for w in walk(pops[0]) if isinstance(w, ttk.Treeview))
-    T.check(ptree.get_children(ptree.get_children('')[0]), 'groups with arrows')
-    leaf = None
-    stack = list(ptree.get_children(''))
-    while stack and leaf is None:
-        n = stack.pop(0)
-        kids = ptree.get_children(n)
-        if not kids and ptree.item(n, 'text') in box.cget('values'):
-            leaf = n
-        stack = list(kids) + stack
-    ptree.see(leaf)
-    ptree.update_idletasks()
-    bbox = ptree.bbox(leaf)
-    ptree.event_generate('<ButtonRelease-1>', x=bbox[0] + 40, y=bbox[1] + 3)
-    T.pump(5)
-    T.check(not pops[0].winfo_exists(), 'picking closes the drop-down')
-    T.check(bool(box.get()), f'the box shows the pick: {box.get()!r}')
+    tree = inline[0]
+    leaf = next(n for g in tree.get_children('') for n in tree.get_children(g)
+                if not tree.get_children(n) and n not in tree.selection())
+    before = list(editor.record['stats'])
+    tree.selection_set(leaf)
+    T.pump(10)
+    T.check(editor.dirty and editor.record['stats'] != before, 'picking an attribute buffers it')
     ext.destroy()
 
 
@@ -1987,5 +1977,102 @@ def stash_grid_stays_on_its_art_at_a_bigger_text_size():
     finally:
         Z.set_text_size(1.0)
         win._show_inventory('person')
+
+
+@T.test
+def vanilla_item_edit_follows_hero_editor_bit_tree():
+    if not AVAILABLE:
+        T.skip('vanilla game data or sample character is unavailable')
+    import tkinter as tk
+    from tkinter import ttk
+    from mxl_creator import decode_blob
+    from mxl_vanilla_he_extras import ItemEdit
+    from mxl_vanilla_he_items import extras_entries
+
+    win = T.chartab()
+    entries = extras_entries(win.ch)
+    entry = next(e for e, owner in entries if owner is False and e.it.get('defense') is not None)
+    top = tk.Toplevel(win.top)
+    offset = tk.StringVar(top)
+    top.geometry('700x400+0+0')
+    editor = ItemEdit(top, win, entries, entry, 'Basic1', offset)
+
+    def text(iid):
+        return editor.tree.item(iid, 'text')
+
+    def pick(iid):
+        editor.tree.selection_set(iid)
+        editor.display()
+        top.update_idletasks()
+        folder = os.environ.get('CAPY_SHOT_DIR')
+        if folder:                                  # optional picture of every field, for comparing with Hero Editor
+            import subprocess
+            top.update()
+            subprocess.run(['import', '-window', 'root', '-crop',
+                            f'{top.winfo_width()}x{top.winfo_height()}+{top.winfo_rootx()}+{top.winfo_rooty()}',
+                            str(Path(folder) / ('96-itemedit-' + iid.replace(':', '-').replace(' ', '_') + '.png'))],
+                           check=False)
+
+    def widgets(kind):
+        found, todo = [], list(editor.details.winfo_children())
+        while todo:
+            widget = todo.pop()
+            todo.extend(widget.winfo_children())
+            if isinstance(widget, kind):
+                found.append(widget)
+        return found
+
+    try:
+        T.check(not editor.tree.item('Basic1', 'open'), 'the attribute tree starts collapsed')
+        T.eq([editor.tree.item(i, 'text') for i in editor.tree.get_children('')][:6],
+             ['Basic1', 'Location - View Only', 'Item Code', 'Basic2', 'Quality', 'Other'], 'group order')
+        T.eq(editor.tree.get_children('')[-1], 'Footer', 'footer node last')
+        for iid, label in (('Basic1:header', "16 'JM' Header"), ('Basic1:identified', '1 Item Is Identified Flag'),
+                           ('Basic1:unknown_8', '15 Unknown8 (Version)'), ('Item Code:code', '32 Items Type Code'),
+                           ('Quality:affix0', '1,12 Magic Prefix1'), ('Other:defense', '0,10 or 11 Defense'),
+                           ('Other:sockets', '0,4 Number Of Sockets'), ('Footer', '0-7 Footer')):
+            T.eq(text(iid), label, f'label of {iid}')
+        editor.tree.item('Basic1', open=True)
+        pick('Basic1:identified')
+        T.eq(editor.details.cget('text'), 'Identified (boolean):', 'boolean caption')
+        T.eq(editor.offset.get(), str(16 + 4), 'bit offset follows the field')
+        T.eq(widgets(tk.Listbox)[0].get(0, 'end'), ('1 True', '0 False'), 'boolean list')
+        pick('Basic1:unknown_2')
+        T.eq(editor.details.cget('text'), 'Unknown2 (binary):', 'binary caption')
+        pick('Quality:low')
+        T.eq(widgets(tk.Entry)[0].get(), 'Not Available', 'inapplicable field is Not Available')
+        pick('Item Code:ear_class')
+        T.eq(editor.details.cget('text'), 'Item Is NOT an Ear, So:', 'ear text')
+        pick('Other')
+        T.eq(editor.details.cget('text'), 'Other:', 'group caption')
+        pick('Other:defense')
+        entry_box = widgets(tk.Entry)[0]
+        entry_box.delete(0, 'end')
+        entry_box.insert(0, '77')
+        T.check(editor.dirty and editor.record['defense'] == 77, 'defense edit is buffered')
+        pick('Basic2:ilvl')
+        widgets(tk.Entry)[0].delete(0, 'end')
+        widgets(tk.Entry)[0].insert(0, '41')
+        T.eq(editor.record['ilvl'], 41, 'item level edit is buffered')
+        pick('Quality:' + ('unique' if editor.record['quality'] == 'unique' else 'set' if editor.record[
+            'quality'] == 'set' else 'low'))
+        T.check(bool(widgets(tk.Listbox) or widgets(tk.Entry)), 'quality field has a pane')
+        pick('Magic')
+        T.eq(editor.details.cget('text'), 'Magic Attributes:', 'magic list caption')
+        T.eq(widgets(tk.Listbox)[0].get('end'), '[1st empty slot]', 'empty slot marker')
+        pick('Magic:0')
+        T.eq(editor.details.cget('text'), 'Magic Attribute:', 'attribute slot caption')
+        T.check(bool(widgets(ttk.Treeview)), 'attribute category tree')
+        pick('Footer')
+        T.eq(editor.details.cget('text'), 'Footer (binary):', 'footer caption')
+        before = bytes(win.ch.raw)
+        T.eq(editor.original, bytes(entry.blob), 'nothing saved while buffering')
+        saved = editor.original
+        T.eq(bytes(win.ch.raw), before, 'the character is untouched until Save Modified Item')
+        record, _ = decode_blob(saved, win.data, exact=True)
+        T.check(record['defense'] != 77, 'stored item unchanged')
+    finally:
+        top.destroy()
+
 
 T.main(globals())

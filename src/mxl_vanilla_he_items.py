@@ -826,7 +826,7 @@ def delete_inventory(win, target):
         loc = entry.it.get('location')
         return (target == 'ALL' or target in ('Person', 'Gear') and loc == LOC_EQUIPPED
                 or target == 'Person' and loc == LOC_STORED and entry.it.get('panel') == PANEL_INVENTORY
-                or target == 'Belt' and loc == LOC_BELT
+                or target in ('Belt', 'Merc/Belt') and loc == LOC_BELT
                 or target in panels and loc == LOC_STORED and entry.it.get('panel') == panels[target])
 
     try:
@@ -838,7 +838,7 @@ def delete_inventory(win, target):
             for item in items:
                 if chosen(item):
                     ch.remove(item)
-        if target in ('ALL', 'Merc') and mercenary is not None:
+        if target in ('ALL', 'Merc', 'Merc/Belt') and mercenary is not None:
             for item in mercenary:
                 ch.remove(item, True)
         if target == 'ALL':

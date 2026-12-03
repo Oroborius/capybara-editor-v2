@@ -17,6 +17,8 @@ SELECT = '#3096fa'
 DESCRIPTION = '#707070'
 SET_GREEN = '#00c800'
 HEX_TITLE = '#0000c0'
+GUIDE = '#808080'
+TREE_BOX = '#6a6a6a'
 CREDIT = 'by Oroborius of eroticsMafia'
 FONT = ('Tahoma', 8)
 SMALL_FONT = ('Tahoma', 7)
@@ -154,6 +156,152 @@ def font(spec=FONT):
     return (family, *spec[1:])
 
 
+def tree_glyphs(root, st):
+    """Square [+] / [-] expanders with dotted guide lines for every Treeview (the Hero Editor's tree look)."""
+    unit = max(1, round(ui_scale(root)))
+    row, cell, box = 16 * unit, 21 * unit, 9 * unit
+    top = (row - box) // 2
+
+    def dots(image, x0, y0, x1, y1):
+        for x in range(x0, x1, unit):
+            for y in range(y0, y1, unit):
+                if ((x // unit) + (y // unit)) % 2 == 0:
+                    image.put(GUIDE, to=(x, y, min(x + unit, cell), min(y + unit, row)))
+
+    def glyph(kind):
+        image = tk.PhotoImage(master=root, width=cell, height=row)
+        dots(image, 0, 0, unit, row)
+        dots(image, 0, row // 2, cell if kind == 'leaf' else 12 * unit, row // 2 + unit)
+        if kind in ('plus', 'minus'):
+            left = 12 * unit
+            image.put(TREE_BOX, to=(left, top, left + box, top + box))
+            image.put(WHITE, to=(left + unit, top + unit, left + box - unit, top + box - unit))
+            middle = top + box // 2
+            image.put(BLACK, to=(left + 2 * unit, middle, left + box - 2 * unit, middle + unit))
+            if kind == 'plus':
+                centre = left + box // 2
+                image.put(BLACK, to=(centre, top + 2 * unit, centre + unit, top + box - 2 * unit))
+        return image
+
+    images = {kind: glyph(kind) for kind in ('plus', 'minus', 'leaf')}
+    root._he_tree_glyphs = images
+    try:
+        st.element_create('Treeitem.indicator', 'image', images['plus'], ('user2', images['leaf']),
+                          ('user1', images['minus']), width=cell, sticky='w')
+    except tk.TclError:
+        pass
+
+
+def bare_items(st, name):
+    """Layout for tree style `name` whose rows carry no ttk expander (the Guides images draw it)."""
+    st.layout(name + '.Item', [('Treeitem.padding', {'sticky': 'nswe', 'children': [
+        ('Treeitem.image', {'side': 'left', 'sticky': ''}), ('Treeitem.text', {'sticky': 'nswe'})]})])
+    st.configure(name, indent=0)
+
+
+class Guides:
+    """Hero Editor tree look for a ttk.Treeview: each row's image carries its dotted connector lines, the
+    [+] / [-] box (only on rows that have children) and, optionally, a check box (`boxes(iid)` -> PhotoImage).
+    The tree must use a style set up with bare_items(). Call refresh() after the structure or a box changes."""
+
+    def __init__(self, tv, boxes=None):
+        self.tv, self.boxes = tv, boxes
+        self.unit = max(1, round(ui_scale(tv)))
+        self.col, self.box, self.row = 16 * self.unit, 9 * self.unit, 16 * self.unit
+        self.cache, self.depth, self._queued = {}, {}, False
+        tv.bind('<<TreeviewOpen>>', self.later, add='+')
+        tv.bind('<<TreeviewClose>>', self.later, add='+')
+
+    def later(self, _event=None):
+        if not self._queued:
+            self._queued = True
+            self.tv.after_idle(self.refresh)
+
+    def clear(self):
+        self.cache.clear()
+
+    def dots(self, image, x0, y0, x1, y1):
+        u = self.unit
+        for x in range(x0, x1, u):
+            for y in range(y0, y1, u):
+                if ((x // u) + (y // u)) % 2 == 0:
+                    image.put(GUIDE, to=(x, y, x + u, y + u))
+
+    def build(self, depth, lines, more, kind, box):
+        u, col, bw, row = self.unit, self.col, self.box, self.row
+        gap = 2 * u
+        check = (box.width() + gap) if box is not None else gap
+        image = tk.PhotoImage(master=self.tv, width=(depth + 1) * col + check, height=row)
+        mid = row // 2
+        centre = lambda c: c * col + col // 2
+        for c, on in enumerate(lines):
+            if on:
+                self.dots(image, centre(c), 0, centre(c) + u, row)
+        if depth:
+            xc = centre(depth - 1)
+            self.dots(image, xc, 0, xc + u, row if more else mid + u)
+            end = (depth * col + (col - bw) // 2) if kind != 'leaf' else (depth + 1) * col + gap // 2
+            self.dots(image, xc, mid, end, mid + u)
+        if kind != 'leaf':
+            left, top = depth * col + (col - bw) // 2, (row - bw) // 2
+            image.put(TREE_BOX, to=(left, top, left + bw, top + bw))
+            image.put(WHITE, to=(left + u, top + u, left + bw - u, top + bw - u))
+            image.put(BLACK, to=(left + 2 * u, top + bw // 2, left + bw - 2 * u, top + bw // 2 + u))
+            if kind == 'closed':
+                x = left + bw // 2
+                image.put(BLACK, to=(x, top + 2 * u, x + u, top + bw - 2 * u))
+            else:
+                self.dots(image, depth * col + col // 2, top + bw, depth * col + col // 2 + u, row)
+        if box is not None:
+            image.tk.call(image, 'copy', box, '-to', (depth + 1) * col + gap // 2, (row - box.height()) // 2)
+        return image
+
+    def refresh(self):
+        self._queued = False
+        self.depth.clear()
+
+        def walk(parent, depth, lines):
+            kids = self.tv.get_children(parent)
+            for index, iid in enumerate(kids):
+                more = index < len(kids) - 1
+                kind = 'leaf' if not self.tv.get_children(iid) else 'open' if self.tv.item(iid, 'open') else 'closed'
+                box = self.boxes(iid) if self.boxes else None
+                key = (depth, lines, more, kind, id(box))
+                if key not in self.cache:
+                    self.cache[key] = (self.build(depth, lines, more, kind, box), box)
+                self.depth[iid] = depth
+                self.tv.item(iid, image=self.cache[key][0])
+                walk(iid, depth + 1, lines + (more,) if depth else ())
+        walk('', 0, ())
+
+    def hit(self, event):
+        """('expander' | 'box' | None, iid) for a click on the tree."""
+        iid = self.tv.identify_row(event.y)
+        if not iid or iid not in self.depth or not self.tv.bbox(iid, '#0'):
+            return None, iid
+        x = event.x - self.tv.bbox(iid, '#0')[0] - (self.depth[iid]) * self.col
+        if 0 <= x < self.col and self.tv.get_children(iid):
+            return 'expander', iid
+        if self.boxes and self.col <= x < self.col + self.col + self.unit * 15:
+            return 'box', iid
+        return None, iid
+
+
+def guided(tree):
+    """Give a Guide.Treeview its Hero Editor look: [+]/[-] on parents only; a click on the box opens / closes."""
+    tree.guides = guides = Guides(tree)
+
+    def click(event):
+        kind, iid = guides.hit(event)
+        if kind == 'expander':
+            tree.item(iid, open=not tree.item(iid, 'open'))
+            guides.refresh()
+            return 'break'
+        return None
+    tree.bind('<Button-1>', click, add='+')
+    return tree
+
+
 def style(root):
     px = lambda n: pixels(root, n)[0]
     st = ttk.Style(root)
@@ -173,7 +321,9 @@ def style(root):
     st.configure('Extras.TNotebook.Tab', padding=pixels(root, 9, 2), width=23)
     st.map('Extras.TNotebook.Tab', font=[('selected', (*font(), 'bold'))])
     st.configure('TScrollbar', arrowsize=px(12), width=px(12), troughcolor=LIGHT)
-    st.configure('Treeview', rowheight=px(16))
+    tree_glyphs(root, st)
+    bare_items(st, 'Guide.Treeview')
+    st.configure('Treeview', rowheight=px(16), indent=px(16))
     st.map('Treeview', background=[('selected', SELECT)], foreground=[('selected', WHITE)])
     st.map('TCombobox', fieldbackground=[('readonly', WHITE)])
     st.configure('Peach.TFrame', background=PEACH)
@@ -204,7 +354,7 @@ def paint(widget):
     if role == 'art' or (getattr(widget, '_vanilla_he_font', None) is None
                          and cls in ('Label', 'Text', 'Entry') and str(widget.cget('font')) == 'TkFixedFont'):
         return
-    surface = PEACH if role == 'peach' else '#ffffe1' if role == 'hint' else FORM
+    surface = PEACH if role in ('peach', 'hextitle', 'warning') else '#ffffe1' if role == 'hint' else FORM
     opts = {'background': surface}
     if cls not in ('Frame', 'Toplevel', 'Tk'):
         opts.update(foreground=BLACK, font=font(LEGEND_FONT if cls == 'Labelframe' else FONT))
@@ -224,6 +374,10 @@ def paint(widget):
         opts.update(background=DESCRIPTION, foreground=BLACK, font=font(SMALL_FONT))
     if role == 'document':
         opts.update(background=PEACH, font=font(DOC_FONT))
+    if role == 'hextitle':
+        opts.update(foreground=HEX_TITLE, font=font(('Tahoma', 10)))
+    if role == 'warning':
+        opts['foreground'] = '#b00000'
     if role == 'menu':
         opts.update(background=WHITE, activebackground=SELECT, activeforeground=WHITE)
     if role == 'tab':
@@ -621,7 +775,13 @@ def chrome(win, bottom, actions):
     status = tk.Frame(bottom, bg=FORM, height=pixels(bottom, 22)[0])
     status.pack(fill='x')
     status.pack_propagate(False)
-    for label, width in (('Hero Editor', 70), ('Version 1.04', 108)):
+    try:
+        import mxl_update
+
+        tag = mxl_update.current_tag() or 'dev build'
+    except Exception:
+        tag = 'dev build'
+    for label, width in (('Capybara Editor', 92), (tag, 108)):
         cell = tk.Frame(status, width=pixels(status, width)[0])
         cell.pack(side='left', fill='y')
         cell.pack_propagate(False)
@@ -1076,7 +1236,7 @@ def build_reference_pages(win):
     for key in ('splash', 'about'):
         width, height = pixels(win.top, 640, 435)
         panel = tk.Canvas(win.pages[key], width=width, height=height, bg=BLACK, bd=0, highlightthickness=0)
-        panel.pack(expand=True)
+        panel.pack(anchor='nw', padx=pixels(panel, 4)[0], pady=pixels(panel, 7)[0])
         panel.bind('<Configure>', lambda event, key=key: draw_cover(event.widget, key))
         win.he_covers[key] = panel
         draw_cover(panel, key)
@@ -1687,13 +1847,14 @@ def bonus_weapon_controls(parent, win):
 
     box = ttk.LabelFrame(parent, text='Bonus Weapon Damage', padding=2)
     bonus = tk.StringVar(box, value='0')
-    ranges = tk.StringVar(box)
+    one_hand, two_hand = tk.StringVar(box), tk.StringVar(box)
     real = tk.StringVar(box)
-    summaries = []
-    for row, text in enumerate((ranges, real)):
-        label = ttk.Label(box, textvariable=text, wraplength=pixels(box, 198)[0])
-        label.grid(row=row, column=0, columnspan=3, sticky='w')
-        summaries.append(label)
+    for row, (caption, variable) in enumerate((('Item Bonus 1-H Dm', one_hand), ('Item Bonus 2-H Dm', two_hand))):
+        ttk.Label(box, text=caption).grid(row=row, column=0, sticky='w')
+        ttk.Entry(box, textvariable=variable, width=9, state='readonly',
+                  justify='center').grid(row=row, column=1, columnspan=2, padx=2, sticky='w')
+    summary = ttk.Label(box, textvariable=real, wraplength=pixels(box, 198)[0])
+    summary.grid(row=3, column=0, columnspan=3, sticky='w')
 
     def redraw():
         selected = win.selected
@@ -1702,14 +1863,15 @@ def bonus_weapon_controls(parent, win):
                                    sim.stat(0), sim.stat(2), int(bonus.get() or 0),
                                    version=sim.version, cls=sim.cls)
         labels = {'one_hand': '1-H', 'two_hand': '2-H', 'throw': 'Throw', 'kick': 'Kick', 'smite': 'Smite'}
-        ranges.set('    '.join(f'{labels[kind]} Bonus {lo} to {hi}' for kind, (lo, hi), _ in rows[:2]))
+        ranged = {kind: f'{lo} to {hi}' for kind, (lo, hi), _ in rows}
+        one_hand.set(ranged.get('one_hand', ''))
+        two_hand.set(ranged.get('two_hand', ''))
         real.set('    '.join(f'{labels[kind]} Damage {lo} to {hi}' for kind, _, (lo, hi) in rows
                              if sim.version != 96 or kind not in ('kick', 'smite')))
-        for label, line in zip(summaries, (ranges, real)):
-            if line.get():
-                label.grid()
-            else:
-                label.grid_remove()
+        if real.get():
+            summary.grid()
+        else:
+            summary.grid_remove()
 
     def edit(*_args):
         entered = bonus.get()
@@ -1758,7 +1920,7 @@ def options(win):
         selected = tk.StringVar(frame, value=saved if saved in values else choices[0][0])
         for value, label in choices:
             tk.Radiobutton(frame, text=label, value=value, variable=selected, font=font(),
-                           padx=0, pady=0, bd=0, highlightthickness=0,
+                           padx=3, pady=2, bd=0, highlightthickness=0, anchor='w',
                            command=lambda: settings.put('vanilla_he_' + key, convert(selected.get()))).pack(anchor='w')
 
     game = group(0, '1) Diablo II Game Folder')
@@ -1771,15 +1933,15 @@ def options(win):
     center = tk.BooleanVar(page, value=bool(settings.get(CENTER_MOUSE)))
     for value, label in ((False, 'Leave the cursor where it is'), (True, 'Center the cursor on dialogs')):
         tk.Radiobutton(mouse, text=label, value=value, variable=center, font=font(),
-                       padx=0, pady=0, bd=0, highlightthickness=0,
+                       padx=3, pady=2, bd=0, highlightthickness=0, anchor='w',
                        command=lambda: settings.put(CENTER_MOUSE, center.get())).pack(anchor='w')
     radio_group(0, 'item_access', '4) Item Edit Options',
                 (('all', 'All editing, including binary'), ('transfer', 'Move, import and export'),
                  ('view', 'View only')))
-    radio_group(0, 'decode_check', '5) Check Item Decode on Open',
-                (('complete', 'Complete checking'), ('basic', 'Basic checking')))
-    radio_group(1, 'character_access', '6) Character Edit Options',
+    radio_group(0, 'character_access', '5) Character Edit Options',
                 (('all', 'All editing, including hex'), ('stats', 'Attributes and stats'), ('view', 'View only')))
+    radio_group(1, 'decode_check', '6) Check Item Decode on Open',
+                (('complete', 'Complete checking'), ('basic', 'Basic checking')))
     radio_group(1, 'backups', '7) Character Backups',
                 (('', 'Use app settings'), ('one', 'Keep one backup'), ('all', 'Keep all backups'),
                  ('off', 'Skip new backups')))
@@ -1836,16 +1998,18 @@ def introductions(win):
                 for bit, name in group:
                     checked = bool(bits & (1 << bit)) != returning
                     tree.insert(node, 'end', text=f'{"☑" if checked else "☐"} {name}')
+            tree.guides.refresh()
 
     page = win.pages['introductions']
     trees = []
-    for title, travel in (('Introductions', False), ('Welcomed Back', True)):
-        group = ttk.LabelFrame(page, text=title, padding=3)
+    for title, travel, caption in (('Introductions', False, 'You have been introduced to:'),
+                                   ('Welcomed Back', True, 'You have yet to be welcomed back by:')):
+        group = ttk.LabelFrame(page, text=caption, padding=3)
         group.pack(fill='both', expand=True, pady=(0, 4))
         for diff in range(3):
             frame = ttk.LabelFrame(group, text=difficulty_name(diff), padding=3)
             frame.pack(side='left', fill='both', expand=True, padx=2)
-            tree = ttk.Treeview(frame, show='tree', height=8)
+            tree = guided(ttk.Treeview(frame, show='tree', height=8, style='Guide.Treeview'))
             tree.column('#0', width=180, minwidth=100)
             tree.pack(fill='both', expand=True)
             trees.append((tree, diff, title, travel))
@@ -2155,7 +2319,7 @@ class InventoryTabs(tk.Canvas):
         tab_width = pixels(self, 21)[0]
         y = 0
         for key, label in (('person', '(1) Person'), ('stash', '(2) Stash'), ('cube', '(3) Cube'),
-                           ('merc', '(4) Merc / Belt'), ('transfer', 'Transfer')):
+                           ('merc', '(4) Merc / Belt / Iron Golem'), ('transfer', 'Transfer')):
             length = face.getbbox(label)[2] + 13
             rasters = []
             for surface in (LIGHT, FORM):

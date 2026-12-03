@@ -163,6 +163,33 @@ def vanilla_workspace_pages_and_tools():
                 shot('context')
                 menu.unpost()
 
+    def texts(page, *classes):
+        return [str(w.cget('text')) for w in descendants(page) if w.winfo_class() in classes]
+
+    V.set_tab(cw, 'options')
+    T.pump(3)
+    captions = [c for c in texts(cw.pages['options'], 'TLabelframe') if c[:1].isdigit()]
+    T.eq(len(captions), 11, 'eleven numbered option groups')
+    T.check(any(c.startswith('5) Character Edit') for c in captions), 'option 5 is character edit')
+    T.check(any(c.startswith('6) Check Item Decode') for c in captions), 'option 6 is the decode check')
+    V.set_tab(cw, 'introductions')
+    T.pump(3)
+    T.check({'You have been introduced to:', 'You have yet to be welcomed back by:'}
+            <= set(texts(cw.pages['introductions'], 'TLabelframe')), 'introductions outer groups')
+    V.set_tab(cw, 'inventory')
+    T.pump(3)
+    deletion = [w for w in descendants(cw.pages['inventory'])
+                if w.winfo_class() == 'TLabelframe' and str(w.cget('text')) == 'Item Deletion'][0]
+    T.eq([str(b.cget('text')) for b in deletion.winfo_children() if b.winfo_class() == 'TButton'],
+         ['ALL Items', 'All in "Person"', 'All in "Stash"', 'All in "Cube"', 'All in "Merc/Belt"'],
+         'Item Deletion has the Hero Editor buttons')
+    T.check({'Item Bonus 1-H Dm', 'Item Bonus 2-H Dm', 'Extra Bonus'} <= set(texts(cw.pages['inventory'], 'TLabel')),
+            'Bonus Weapon Damage fields')
+    T.check(not [w for w in descendants(cw.inv_right) if w.winfo_class() == 'TScrollbar' and w.winfo_ismapped()],
+            'description has no scrollbar')
+    T.check('Hero Editor' not in texts(cw.top, 'Label') and 'Version 1.04' not in texts(cw.top, 'Label'),
+            'status cells carry our own text')
+
     cw.he_menu.invoke(mxl_tabs.tab_label('Stash'))
     T.pump(5)
     T.eq(cw.inv_view.get(), 'stash', 'Menu opens the Inventory stash view')
