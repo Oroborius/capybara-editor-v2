@@ -1524,7 +1524,7 @@ def analyze(model, side=None, bo=False, energy=False, *, targets=None):
         damage = thorns_return(thl, 0, v['dr'], v['dr_pct'], es)
         v.setdefault('aura_damage', {})[AURA_NAMES[THORNS]] = (damage, damage, 1)
         add(f'auradmg_{THORNS}', 'Thorns damage', f'{_num(damage)} returned per source (level {thl}, '
-            f'capped incoming hit with ES {float(es * 100):g}%); {thorns_sources} source(s) stack into one aura',
+            f'capped incoming hit); {thorns_sources} source(s) stack into one aura',
             GOOD if thorns_safe(thl, 0, v['dr'], v['dr_pct'], es) else WARN)
     if prayer_src:
         add('prayer', 'Prayer per second', f'Prayer {prayer_lv} x {prayer_src} source(s): heal {heal_s:.0f}, drain '
@@ -1533,7 +1533,7 @@ def analyze(model, side=None, bo=False, energy=False, *, targets=None):
     if v['dtm_lpj'] is not None and v['dtm']:
         nd = v['dtm_need']
         add('dtm_cap', 'Damage to mana ceiling', f"DTM {v['dtm']}% vs max HPJ {float(v['dtm_hpj']):.0f}% / LPJ "
-            f"{float(v['dtm_lpj']):.0f}% (a capped hit must not roll the mana over); ES {float(es * 100):.0f}% / "
+            f"{float(v['dtm_lpj']):.0f}% (a capped hit must not roll the mana over); "
             f"TK {target_tk} refill {float(nd or 0):.0f}%"
             + ('' if v['dtm'] <= v['dtm_lpj'] else ' - TOO HIGH: a capped hit gives back more mana than the room to '
                'the wrap point'), GOOD if v['dtm'] <= v['dtm_lpj'] else BAD)
@@ -1541,8 +1541,8 @@ def analyze(model, side=None, bo=False, energy=False, *, targets=None):
         r, re_ = v['thorns_return'], v['thorns_return_es']
         safe = thorns_safe(thl, bal, v['dr'], v['dr_pct'], es)
         alone = bal and thorns_safe(thl, 0, v['dr'], v['dr_pct'], es)
-        add('thorns_return', 'Thorns + Barbs return', f"Thorns {thl} + Barbs {bal}: {float(r):.0f} per capped hit ES off, "
-            f"{float(re_):.0f} with ES {float(es * 100):.0f}% (DR {v['dr']}, DR% {min(DR_PCT_CAP, v['dr_pct'])})"
+        add('thorns_return', 'Thorns + Barbs return', f"Thorns {thl} + Barbs {bal}: {float(re_):.0f} per capped hit "
+            f"(DR {v['dr']}, DR% {min(DR_PCT_CAP, v['dr_pct'])})"
             + ('' if safe else ' ROLLED OVER / NOT SAFE')
             + (' - Thorns alone is safe: Barbs 0 saves the lines' if alone else '')
             + (f"; {float(v['thorns_dtm']):.0f} mana damage per hit on the target (TK {target_tk})"
@@ -3096,11 +3096,11 @@ def summary(P, raw=None):
            f"+{m['flat']} flat, +{m['pct']}%)",
            f"regen {e['regen']}% / cap {e['regen_cap']}% (Meditation {P['regen']['med']}), life {_num(e['life'])}",
            f"smite max {e['smite_max']} PvM (target {e['pvm']}), stun {P['stun']}%",
-           f"Thorns {o['thorns']} + Barbs {o['barbs']}, ES {o['es']}%, DTM {o['dtm']}% (refill "
+           f"Thorns {o['thorns']} + Barbs {o['barbs']}, DTM {o['dtm']}% (refill "
            f"{float(e['dtm_need'] or 0):.0f}%, LPJ ceiling {float(e['dtm_lpj'] or 0):.0f}%)",
            f"Prayer drain {float(e['prayer_drain_s']):.0f} vs regen {float(e['prayer_regen_s']):.0f} mana/s"]
     if e['thorns_dtm'] is not None:
-        out.append(f"Thorns return {float(P['balance']['thorns_return']):.0f} (ES up): "
+        out.append(f"Thorns return {float(P['balance']['thorns_return']):.0f}: "
                    f"{float(e['thorns_dtm']):.0f} mana damage per hit on the target")
     if o['absorb']:
         out.append('absorb ' + ', '.join(f"{k} {float(a['total']):.0f}/{float(a['need']):.0f} ({a['lvl']} clvl + "
