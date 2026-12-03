@@ -437,6 +437,7 @@ class CreatorWindow:
         self._build()
         self.top.after_idle(self._place_sashes)
         self._bonus_warm()
+        self.top.after(900, self._recipes_warm)
         if edit_item is not None:
             try:
                 spec = self.cr.spec_from_item(edit_item)
@@ -800,6 +801,14 @@ class CreatorWindow:
             cache[i] = bool(self.cr.runeword_bases(i))
         return cache[i]
 
+    def _recipes_warm(self):
+        """The shared in-place cube recipes (~55 ms) are read once while idle, not when the first Item Editor opens."""
+        try:
+            if self.top.winfo_exists():
+                self.cr.inplace_recipes()
+        except Exception:
+            pass
+
     def _bonus_warm(self):
         """Fills Creator.bonus_text for every unique / set item / runeword in short slices between events (the
         whole index takes ~2.5 s of tooltip building: done in one go it would freeze the first search). Started
@@ -807,23 +816,33 @@ class CreatorWindow:
         cr = self.cr
         if getattr(cr, '_bonus_done', False) or getattr(self, '_bonus_job', None):
             return
-        keys = [(kind, i) for kind, rows in (('unique', cr.uniques()), ('set', cr.set_items()), ('runeword', cr.runewords()))
-                for i, _name, _x in rows]
-        first = self.qkey()
-        keys.sort(key=lambda k: k[0] != first)               # the list on screen first
-        disk = _bonus_disk_key(cr)
-        if disk is not None:                                 # the index of an earlier start (same tables, same
-            got = _bonus_disk_load(disk)                     # editor files, same language): nothing to build
-            if got is not None:
-                cache = cr.__dict__.setdefault('_bonus_text', {})
-                for k, v in got.items():
-                    cache.setdefault(k, v)
-                if all(k in cache for k in keys):
-                    cr._bonus_done = True
-                    if self.search.get().strip():
-                        self.fill_list(only_if_changed=True)
+        st = {}
+
+        def start():
+            self._bonus_job = None
+            try:
+                if not self.top.winfo_exists():
                     return
-        todo = iter(keys)
+            except tk.TclError:
+                return
+            keys = [(kind, i) for kind, rows in (('unique', cr.uniques()), ('set', cr.set_items()), ('runeword', cr.runewords()))
+                    for i, _name, _x in rows]
+            first = self.qkey()
+            keys.sort(key=lambda k: k[0] != first)               # the list on screen first
+            disk = st['disk'] = _bonus_disk_key(cr)
+            if disk is not None:                                 # the index of an earlier start (same tables, same
+                got = _bonus_disk_load(disk)                     # editor files, same language): nothing to build
+                if got is not None:
+                    cache = cr.__dict__.setdefault('_bonus_text', {})
+                    for k, v in got.items():
+                        cache.setdefault(k, v)
+                    if all(k in cache for k in keys):
+                        cr._bonus_done = True
+                        if self.search.get().strip():
+                            self.fill_list(only_if_changed=True)
+                        return
+            st['todo'] = iter(keys)
+            self._bonus_job = self.top.after(200, step)
 
         def step():
             self._bonus_job = None
@@ -831,19 +850,19 @@ class CreatorWindow:
                 if not self.top.winfo_exists():
                     return
                 t0 = time.perf_counter()
-                for key in todo:
+                for key in st['todo']:
                     cr.bonus_text(*key)
                     if time.perf_counter() - t0 > 0.012:
                         self._bonus_job = self.top.after(15, step)
                         return
                 cr._bonus_done = True
-                if disk is not None:
-                    _bonus_disk_save(disk, cr.__dict__.get('_bonus_text', {}))
+                if st['disk'] is not None:
+                    _bonus_disk_save(st['disk'], cr.__dict__.get('_bonus_text', {}))
                 if self.search.get().strip():
                     self.fill_list(only_if_changed=True)
             except tk.TclError:                              # window closed meanwhile: the next one goes on
                 pass
-        self._bonus_job = self.top.after(200, step)
+        self._bonus_job = self.top.after(1, start)
 
     def fill_list(self, only_if_changed=False):
         q = self.qkey()

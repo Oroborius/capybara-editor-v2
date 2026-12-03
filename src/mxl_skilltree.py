@@ -53,6 +53,8 @@ def _rgb(hexcol):
     return tuple(int(hexcol[i:i + 2], 16) for i in (1, 3, 5))
 
 
+_ART_CACHE = {}                               # the drawn skill tree pictures of the last states: see SkillTree._draw_art
+
 class SkillTree:
     """Canvas + tooltip of the Skills page. win: the CharacterWindow."""
 
@@ -314,6 +316,27 @@ class SkillTree:
             from mxl_statscreen import GameText
             self._text = GameText(art)
         tx = self._text
+        try:                                           # the same picture again (a reload, a refresh with nothing changed)
+            lv0 = self.levels()
+            sig = (id(art), self.class_code(), self.tab, self.k, tuple(sorted(lv0.items())),
+                   tuple((sid, bool(self.unmet(sid, lv0))) for sid, _r, _c in self.cells()),
+                   None if self.match is None else tuple(sorted(self.match)), self.points_left(),
+                   tuple(self.tab_note()), T('sk.remaining', 'Remaining|Skill Points'),
+                   tuple((kind, t, box) for kind, t, box in self._regions if kind == 'tab'), self.cv.tk)
+            hit = _ART_CACHE.get(sig)
+        except Exception:
+            sig = hit = None
+        if hit is not None:
+            self.last_image, self._photo = hit
+            cv = self.cv
+            cv.delete('plain')
+            if not cv.find_withtag('art'):
+                cv.create_image(0, 0, anchor='nw', tags=('art',))
+            cv.itemconfigure('art', image=self._photo)
+            cv.tag_lower('art')
+            cv.configure(bg='#000000')
+            self.frame.configure(bg='#000000')
+            return
         out = Image.new('RGBA', (PANEL_W, PANEL_H), (0, 0, 0, 255))
         out.alpha_composite(self._open(art.panel('skill-tree')))
         if self.tab:
@@ -378,6 +401,10 @@ class SkillTree:
         if size != out.size:
             out = out.resize(size, Image.LANCZOS)
         self._photo = ImageTk.PhotoImage(out, master=self.cv)
+        if sig is not None:
+            if len(_ART_CACHE) >= 6:
+                _ART_CACHE.pop(next(iter(_ART_CACHE)))
+            _ART_CACHE[sig] = (self.last_image, self._photo)
         cv = self.cv
         cv.delete('plain')
         if not cv.find_withtag('art'):

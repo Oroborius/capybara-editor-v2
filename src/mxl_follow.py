@@ -58,6 +58,8 @@ def _follow(app):
         sub = page.get() if page is not None and str(page.get()) in getattr(owner, 'pages', {}) else 'stats'
         notebook = owner.top.master if owner.vanilla_he else None
         previous = notebook.select() if notebook is not None else None
+        if hasattr(owner, 'switch_character') and owner.switch_character(path):
+            return                                       # the same window shows the other character
         mxl_char_gui.CharacterWindow(app, sub)
         if previous:
             notebook.select(previous)

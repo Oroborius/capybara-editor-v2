@@ -57,6 +57,8 @@ HEADER_WORDS = {'map_id': 171, 'timestamp': 48}      # stored u32 words of the h
 
 
 # ====================================================================================== controller
+_PHOTOS = {}                                  # (page picture, scale) -> (photo, its Tk root): see StatScreen.redraw
+
 class StatEditMixin:
     """Stat-screen editing of CharacterWindow: operations on a scratch copy, applied to the character on SAVE."""
 
@@ -1783,6 +1785,19 @@ class StatScreen:
                 texts = [] if boost > 1 and (page == 'main' or page.startswith('game')) else None
                 img = self.compose(page, reg, texts)
                 slot_regs.append((reg, page))
+                sig = None
+                try:                                  # the same page again (a reload, a SAVE): its scaled photo is reused
+                    import hashlib
+                    h = hashlib.blake2b(img.tobytes(), digest_size=16)
+                    for line, cap, cx, cy, align in texts or ():
+                        h.update(line.tobytes() + repr((line.size, cap, cx, cy, align)).encode())
+                    sig = (h.digest(), pw, ph, self.k, boost)
+                    hit = _PHOTOS.get(sig)
+                    if hit is not None and hit[1] is self.cv.tk:
+                        photos.append(hit[0])
+                        continue
+                except Exception:
+                    sig = None
                 if (pw, ph) != img.size:
                     img = img.resize((pw, ph), Image.LANCZOS)
                 for line, cap, cx, cy, align in texts or ():
@@ -1794,7 +1809,12 @@ class StatScreen:
                     img.alpha_composite(line, (max(0, int(round(x))), max(0, int(round(cy * self.k - cap * ks)))))
                 if self.k < 1:
                     img = img.filter(ImageFilter.UnsharpMask(radius=1, percent=SHARPEN, threshold=0))
-                photos.append(ImageTk.PhotoImage(img, master=self.cv))
+                photo = ImageTk.PhotoImage(img, master=self.cv)
+                photos.append(photo)
+                if sig is not None:
+                    if len(_PHOTOS) >= 8:
+                        _PHOTOS.pop(next(iter(_PHOTOS)))
+                    _PHOTOS[sig] = (photo, self.cv.tk)
             self._slot_regs = slot_regs
         except Exception as e:                    # never a dead tab: the reason on the status line
             import traceback

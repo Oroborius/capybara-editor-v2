@@ -830,6 +830,40 @@ class CharacterWindow(StatEditMixin):
         self._init_state(keep)
         self.refresh_progress(keep)
 
+    def switch_character(self, path):
+        """Shows another character in this window, in place (no widgets rebuilt) when nothing is pending and the
+        pages stay the same (same Early-format flag, mode): True when done. False: the caller builds a new window."""
+        try:
+            new = Character(path, self.app.data)
+        except (FormatError, CharError, OSError, KeyError):
+            return False
+        if self.drag is not None or new.early != self.ch.early or self.dirty():
+            return False
+        scr = getattr(self, 'statscreen', None)
+        if scr is not None:
+            scr.cancel_edit()
+        tree = getattr(self, 'sktree', None)
+        if tree is not None and hasattr(tree, 'cancel_edit'):
+            tree.cancel_edit()
+        self.items_pending = False
+        self.ch = new
+        self.data = new.data
+        self.selected = self.sel_slot = None
+        self.wset.set(1)
+        if self.vanilla_he:
+            self.he_decode_version = V.decode_version(new.version)
+            self.he_decode_label.set(V.ITEM_DECODE_VERSIONS[self.he_decode_version])
+            self.app.root.title(f'Capybara Editor V2 by Oroborius of eroticsMafia - {new.name}')
+            if self.inv_view.get() != 'person':
+                self._show_inventory('person')
+        else:
+            self.top.title(f'Median XL Capybara Editor V2 by Oroborius of eroticsMafia - {new.name}')
+        self.merc.set(False)
+        self.redraw()
+        self._init_state(False)
+        self.refresh_progress(False)
+        return True
+
     def discard(self):
         """The RELOAD button: the file again, every pending edit dropped."""
         scr = getattr(self, 'statscreen', None)
