@@ -559,6 +559,9 @@ def center_mouse(window):
                               x=window.winfo_width() // 2, y=window.winfo_height() // 2)
 
 
+_PLAQUES = {}
+
+
 def action_plaque(parent, caption, shade):
     """Draw an original stone plaque with riveted brass trim."""
     import random
@@ -569,6 +572,10 @@ def action_plaque(parent, caption, shade):
         im = Image.new('RGB', (96, 34), BLACK)
         im.paste(original, (1, 1))
         return photo(parent, im, pixels(parent, 96, 34))
+    key = (caption, shade, pixels(parent, 96, 34))
+    cached = _PLAQUES.get(key)
+    if cached is not None:                          # the same plaque of every window: drawn once
+        return ImageTk.PhotoImage(cached, master=parent)
     rng = random.Random(104)
     im = Image.new('RGB', (96, 34), '#000000')
     draw = ImageDraw.Draw(im)
@@ -588,7 +595,8 @@ def action_plaque(parent, caption, shade):
         face = ImageFont.load_default()
     draw.text((48, 18), caption, anchor='mm', font=face, fill='#0a0806')
     draw.text((48, 16), caption, anchor='mm', font=face, fill='#e5c178')
-    return ImageTk.PhotoImage(im.resize(pixels(parent, 96, 34), Image.Resampling.LANCZOS), master=parent)
+    _PLAQUES[key] = im = im.resize(pixels(parent, 96, 34), Image.Resampling.LANCZOS)
+    return ImageTk.PhotoImage(im, master=parent)
 
 
 def chrome(win, bottom, actions):

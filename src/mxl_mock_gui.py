@@ -427,6 +427,17 @@ def _bg(w):
         return None
 
 
+_ROWS = {}
+
+
+def _model_sig(model):
+    """What a summary shows, as a comparable value: the model's content (not its identity)."""
+    units = tuple((u.kind, u.name, repr(u.lists), u.side, u.ith, u.set_id, repr(u.set_lists)) for u in model['units'])
+    rest = tuple((k, repr(v)) for k, v in sorted(model.items()) if k not in ('units', 'set_data', 'set_tables'))
+    st = model.get('set_tables')
+    return units, rest, id(model.get('set_data')), id(st) if st and st[0] else None
+
+
 class SummaryPanel:
     """Total stats of ONE weapon switch (the other switch's items count nothing): caps (mana band / off-screen,
     regen, smite, aura damage, file size, lines per list), every active aura with its level, number of sources
@@ -436,6 +447,7 @@ class SummaryPanel:
     def __init__(self, parent, on_change=None, title=None):
         self.on_change = on_change
         self.model, self.role, self.extra = None, None, None
+        self._shown = None                            # signature of what the tree shows (see show)
         f = self.frame = ttk.LabelFrame(parent, text=title or T('mock.sum', 'Summary'), padding=2)
         f.columnconfigure(0, weight=1)
         f.rowconfigure(1, weight=1)
@@ -473,16 +485,38 @@ class SummaryPanel:
         act = 'B' if model and model.get('active_weapon') else 'A'
         for s, b in self.side_btn.items():
             b.configure(text=SIDE_LABEL[s] + (' *' if s == act else ''))
+        sig = None
+        if extra is None and model is not None:       # the same character again (a new model object, equal content):
+            try:                                      # the tree already shows it
+                sig = (_model_sig(model), role, self.side.get(), self.bo.get())
+            except Exception:
+                sig = None
+        if sig is not None and sig == self._shown:
+            if self.on_change:
+                self.on_change(self.side.get(), self.bo.get())
+            return
         self.render()
+        self._shown = sig
 
     def rows(self):
         if self.model is None:
             return []
         side, bo = self.side.get(), self.bo.get()
         out = list(self.extra(side, bo)) if self.extra else []
-        return out + M.summary_rows(self.model, side, bo=bo, role=self.role)
+        try:
+            key = (_model_sig(self.model), side, bo, self.role, id(getattr(M, "_DATA", None)))
+        except Exception:
+            return out + M.summary_rows(self.model, side, bo=bo, role=self.role)
+        rows = _ROWS.get(key)
+        if rows is None:                              # (another page's panel showed this very character a moment ago)
+            rows = M.summary_rows(self.model, side, bo=bo, role=self.role)
+            if len(_ROWS) >= 6:
+                _ROWS.pop(next(iter(_ROWS)))
+            _ROWS[key] = rows
+        return out + list(rows)
 
     def render(self):
+        self._shown = None
         t = self.tree
         t.delete(*t.get_children())
         rows = self.rows()

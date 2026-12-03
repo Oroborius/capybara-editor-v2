@@ -941,7 +941,8 @@ class CharacterWindow(StatEditMixin):
         self.selected = None
         self.redraw()
         self._init_state(keep=True)
-        self.refresh_progress(keep=True)
+        if not getattr(self, '_skip_refresh', False):
+            self.refresh_progress(keep=True)
         if app.path:
             app.load(app.path, keep_selection=True)
         self.set_status(msg + (T('cr.backup', ' - backup: {file}', file=os.path.basename(bak)) if bak else ''))
@@ -1887,7 +1888,8 @@ class CharacterWindow(StatEditMixin):
             self.q_trees[k].set_values({('q', k, w): w in self.qstate[k] for _, _, qs, _ in self.ch.quest_acts() for w, _ in qs})
             for _, _, qs, _ in self.ch.quest_acts():
                 for w, _ in qs:
-                    self.q_trees[k].set_locked(('q', k, w), w in self.qlocked[k])
+                    self.q_trees[k].set_locked(('q', k, w), w in self.qlocked[k], paint=False)
+            self.q_trees[k].paint()                  # (once, not after every quest)
         if self.vanilla_he:
             self.q_trees[0].tv.event_generate('<<TreeviewSelect>>', when='tail')
         self.update_dirty()
@@ -1989,7 +1991,11 @@ class CharacterWindow(StatEditMixin):
             before = mxl_undo.snapshot([ch.path])
         except Exception as e:
             print('character save not undoable:', e)
-        ok = self.save(T('he.saved', '{name} saved', name=ch.name), operation='character')
+        self._skip_refresh = True             # save_progress refreshes the pages itself, once, from the saved state
+        try:
+            ok = self.save(T('he.saved', '{name} saved', name=ch.name), operation='character')
+        finally:
+            self._skip_refresh = False
         if ok and before:
             mxl_undo.record_files(self.app, before, T('undo.char_save', 'SAVE of {name}', name=ch.name))
         return ok
@@ -2229,14 +2235,15 @@ class CheckTree:
                 self.value[iid] = bool(v) or iid in self.locked
         self.paint()
 
-    def set_locked(self, key, locked):
+    def set_locked(self, key, locked, paint=True):
         iid = self.iids.get(key)
         if iid is None:
             return
         (self.locked.add if locked else self.locked.discard)(iid)
         if locked:
             self.value[iid] = True
-        self.paint()
+        if paint:
+            self.paint()
 
     def paint(self, iid=''):
         for c in self.tv.get_children(iid):

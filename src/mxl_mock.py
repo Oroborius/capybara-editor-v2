@@ -627,7 +627,26 @@ def _is_ith(it):
     return rw is not None and not rw
 
 
+_SET_TABLES = {}
+
+
 def _set_tables(data):
+    """_set_tables_, read once per table files (the Mock page asked for it, two files parsed, on every plan / summary)."""
+    folder = getattr(data, 'folder', None) if data is not None else None
+    if not folder:
+        return _set_tables_(data)
+    try:
+        stamp = tuple((os.stat(os.path.join(folder, n + '.bin')).st_mtime_ns, os.stat(os.path.join(folder, n + '.bin')).st_size)
+                      for n in ('setitems', 'sets'))
+    except OSError:
+        return _set_tables_(data)
+    hit = _SET_TABLES.get(folder)
+    if hit is None or hit[0] != stamp:
+        hit = _SET_TABLES[folder] = (stamp, _set_tables_(data))
+    return hit[1]
+
+
+def _set_tables_(data):
     """Read the selected 1.10+ tables and assign member slots in the game's load order."""
     from mxl_profile_tables import bin_rows
 
@@ -1128,7 +1147,21 @@ def active_units(model, side=None):
     return [u for u in model['units'] if u.side in (None, side)], side
 
 
+_MEMO = [None]                                   # {(what, id(model), side): result} while one summary is built
+
+
 def totals(model, side=None):
+    memo = _MEMO[0]
+    if memo is None:
+        return _totals(model, side)
+    k = ('t', id(model), side)
+    r = memo.get(k)
+    if r is None:
+        r = memo[k] = _totals(model, side)
+    return r
+
+
+def _totals(model, side=None):
     units, side = active_units(model, side)
     T, N = {}, {}
     aura_lv, sources, ctc, nonclass, names = {}, {}, [], {}, {}
@@ -1210,7 +1243,10 @@ def solve_fp(target, pct, exact):
     T = 256 * Fraction(target)
     if T.denominator != 1:
         return None
-    T = int(T)
+    return _solve_fp_int(int(T), pct, exact)
+
+
+def _solve_fp_int(T, pct, exact):
     m = 100 + pct
     if m <= 0:
         return None
@@ -1760,7 +1796,10 @@ class Slot:
         self.unit, self.idx, self.lines = unit, idx, []
 
     def has(self, sid, param=None):
-        return any(s == sid and p == param for s, p, _ in self.lines)
+        for s, p, _ in self.lines:
+            if s == sid and p == param:
+                return True
+        return False
 
     def count(self):
         """Lines in the saved list: a socketed gear item's first list also carries the item_numsockets line."""
@@ -1770,7 +1809,13 @@ class Slot:
         return LINE_CAP - self.count()
 
     def ok(self, sid, param=None):
-        return self.room() > 0 and not self.has(sid, param)
+        lines = self.lines
+        if len(lines) + (1 if self.idx == 0 and self.unit.socketed else 0) >= LINE_CAP:
+            return False
+        for s, p, _ in lines:
+            if s == sid and p == param:
+                return False
+        return True
 
     def add(self, sid, value, param=None):
         self.lines.append((sid, param, value))
@@ -1796,9 +1841,12 @@ def solve_mana(target, exact, max_lines, base_lo=4096, base_hi_raw=(1 << 21) - 1
     the target exactly with an integer base (funky); else floor(mana) == target. Fewest bits, then the base
     nearest 8190. Returns dict(base_raw, flat, pct, mana) or None."""
     best = None
-    tgt = Fraction(target)
+    T256 = 256 * Fraction(target)
+    if T256.denominator != 1:
+        return None
+    T256 = int(T256)
     for P in range(0, 53 * max_lines + 1):
-        X = solve_fp(tgt, P + extra_pct, exact)            # extra: the Battle Orders %
+        X = _solve_fp_int(T256, P + extra_pct, exact)      # extra: the Battle Orders %
         if X is None or exact and X % 256:
             continue
         rest = X - 256 * SET_BONUS                          # B_raw + 256 F
@@ -1838,10 +1886,10 @@ def solve_life(target, base_raw, oak_min, oak_max, max_lines, extra_pct=0, allow
     are preferred (fewest +life lines first, then the nearest life); L = 0 (no Oak Sage) only when allow_zero and
     nothing else fits, or when oak_max is 0 (the user set Oak Sage to 0)."""
     best = None
-    base = Fraction(base_raw, 256)
+    tnum, tden = Fraction(target).numerator, Fraction(target).denominator
     for L in ([0] if allow_zero else []) + list(range(oak_min, oak_max + 1)):
         pct = 100 + oak_pct(L) + extra_pct
-        x = math.floor(Fraction(target) * 100 / pct - base)
+        x = (tnum * 256 * 100 - base_raw * pct * tden) // (tden * 256 * pct)       # floor(target 100 / pct - base)
         if x < 0:
             continue
         a = -(-x // 479)
@@ -1865,27 +1913,32 @@ def solve_smite(target_pvm, level, shield, max_lines, base_str=1023, slvl=63, mo
     hmin, hmax = holy_shield_dmg(hs_lvl)
     smin, smax = smin + hmin, smax + hmax
     cands = []
+    tnum = Fraction((target_pvm + 1) * 100) * 8                # mult = M8 / 8 (integers: no Fraction in the loop)
+    tn, td = tnum.numerator, tnum.denominator
+    m8 = 8 * (100 + 15 * slvl + base_str)
     for S in range(0, 63 * max_lines + 1):
-        mult = 100 + 15 * slvl + base_str + Fraction(S * level, 8)
-        D = math.ceil(Fraction((target_pvm + 1) * 100) / mult) - 1 - smax     # (smax + D) x mult / 100 < target + 1
+        M8 = m8 + S * level
+        D = -(-tn // (td * M8)) - 1 - smax                     # (smax + D) x mult / 100 < target + 1
         if D < 0:
             break
         m = -(-D // 491)
         if m > max_lines:
             continue
-        hi = int((smax + D) * mult // 100)
+        hi = int((smax + D) * M8 // 800)
         cost = 15 * -(-S // 63) + 18 * m
-        cands.append((target_pvm - hi, cost, S, D, hi, mult))
+        cands.append((target_pvm - hi, cost, S, D, hi, M8))
     if not cands:
         return None
     if mode == 'max':
         # the largest max under the target, then fewest bits; the min stays the shield's min (+min damage does
         # not reach Smite in game), so hits spread over (smax - smin) x mult / 100 below the max
         gap, cost, S, D, hi, mult = min(cands, key=lambda c: (c[0], c[1]))
+        mult = Fraction(mult, 8)
         return dict(str_points=S, dmg=D, max=hi, min=int((smin + D) * mult // 100), mult=mult, min_add=0)
     # efficient: fewest bits among the plans within 0.1% of the target, then the closest
     near = [c for c in cands if c[4] * 1000 >= target_pvm * 999] or cands
     gap, cost, S, D, hi, mult = min(near, key=lambda c: (c[1], c[0]))
+    mult = Fraction(mult, 8)
     return dict(str_points=S, dmg=D, max=hi, min=int((smin + D) * mult // 100), mult=mult, min_add=0)
 
 
@@ -2485,14 +2538,20 @@ def _plan(preset='mock_high', name='Mock', **over):
     def put(sid, values, param=None, gear_first=True):
         """values over the lists without that line, the least full first (gear and jewels before charms); the
         clones' one-line stats (MAGIC_ONLY) only on a gear item's own (magic) list or a charm."""
-        for v in values:
-            c = free(sid, param)
+        avail = None                                         # the lists without that line: scanned once (only the
+        for v in values:                                     # list that takes a value changes between two values)
+            if avail is None:
+                avail = free(sid, param)
+            c = avail
             if sid in MAGIC_ONLY:
                 c = [x for x in c if x.unit.kind == 'charm' or x.unit.kind == 'gear' and x.idx == 0]
+            else:
+                c = list(c)
             if not c:
                 raise PlanError(f'stat {sid}: no list with room ({LINE_CAP} lines each)')
             c.sort(key=lambda x: ((x.unit.kind == 'charm') if gear_first else 0, x.count()))
             c[0].add(sid, v, param)
+            avail.remove(c[0])
 
     def signed(total, sid):
         """total over lines within the stat's save range (negative values down to -save add)."""
@@ -3133,6 +3192,10 @@ SPECIAL = {'smite': ('skill', SMITE), 'bo': ('skill', BATTLE_ORDERS), 'prayer_sk
 
 def category_totals(model, side=None):
     """{key: (total, lines)} of every CATEGORIES / SPECIAL key on a weapon side (an inactive switch counts nothing)."""
+    memo = _MEMO[0]
+    k = ('c', id(model), side)
+    if memo is not None and k in memo:
+        return memo[k]
     t = totals(model, side)
     out = {}
     for _, rows in CATEGORIES:
@@ -3153,6 +3216,8 @@ def category_totals(model, side=None):
                     tot += v
                     n += 1
         out[key] = (tot, n)
+    if memo is not None:
+        memo[k] = out
     return out
 
 
@@ -3228,6 +3293,19 @@ def aura_switch_rows(model):
 
 
 def summary_rows(model, side=None, bo=False, role=None):
+    """summary_rows_, with the weapon side's totals computed once (they were five times: caps, auras, categories,
+    clone profile)."""
+    outer = _MEMO[0]
+    if outer is None:
+        _MEMO[0] = {}
+    try:
+        return _summary_rows(model, side, bo, role)
+    finally:
+        if outer is None:
+            _MEMO[0] = None
+
+
+def _summary_rows(model, side=None, bo=False, role=None):
     """The summary panel: [(section, label, text, status)] for one weapon side (only its active items count):
     caps (mana band, off-screen, regen, smite, aura damage, size, lines), every active aura with its level and
     number of sources and the units that are its sources, the category totals, and the clone-profile check."""
