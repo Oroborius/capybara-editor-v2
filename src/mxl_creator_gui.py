@@ -1233,8 +1233,9 @@ class CreatorWindow:
             rr = row(T('cr.sockets', 'Sockets'))
             ttk.Label(f, text=T('cr.rw_sockets', '{n} (runes socketed automatically)', n=spec['sockets'])).grid(row=rr, column=1, sticky='w')
             filled = cr.fillers(spec)                    # an edited runeword's jewels...: each can be taken out
-            for x in filled:
-                rr = row(T('cr.socket_n', '  Socket {n}', n=x['index'] + 1))
+            for i, x in enumerate(filled):           # inserted jewels ('added') have no place in the file yet: number them after the runes
+                n = x['index'] if 'index' in x else len(self.data.runewords[spec['row']][1]) + i
+                rr = row(T('cr.socket_n', '  Socket {n}', n=n + 1))
                 host = ttk.Frame(f)
                 host.grid(row=rr, column=1, sticky='w', pady=2)
                 ttk.Label(host, text=clean(x['name'])).pack(side='left')
