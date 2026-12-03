@@ -854,7 +854,10 @@ class CharacterWindow(StatEditMixin):
             self.he_decode_version = V.decode_version(new.version)
             self.he_decode_label.set(V.ITEM_DECODE_VERSIONS[self.he_decode_version])
             self.app.root.title(f'Capybara Editor V2 by Oroborius of eroticsMafia - {new.name}')
-            if self.inv_view.get() != 'person':
+            if self.tab.get() in ('inventory', 'containers'):
+                self.inv_view.set('person')          # a new window opens on the person view; show_tab picks Transfer for Containers
+                self.show_tab()
+            elif self.inv_view.get() != 'person':
                 self._show_inventory('person')
         else:
             self.top.title(f'Median XL Capybara Editor V2 by Oroborius of eroticsMafia - {new.name}')

@@ -11,7 +11,7 @@
 # Fixtures (the user's game data: never committed, always COPIED, never written):
 #   MXL_TEST_USER_DIR   user folder with the extracted game tables     (default /tmp/opencode/fakehome)
 #   MXL_TEST_SAVE_DIR   folder with sample saves (*.d2s + *.stash)     (default /tmp/opencode/fakesaves)
-#   MXL_TEST_SAVE_DIR2  optional second sample (honorific item)        (default /tmp/claude-1000/honorific-sample)
+#   MXL_TEST_SAVE_DIR2  optional second sample (honorific item)        (default .cache/samples/honorific-sample, else /tmp/claude-1000/honorific-sample)
 #   MXL_TEST_SAVE_DIR3  optional third sample: test-druid, checked against in-game stat screen screenshots
 #                       (default .cache/samples/owlie of this checkout, else of the main checkout)
 #   MXL_TEST_TMP        where the session folder is made               (default: system temp folder)
@@ -55,7 +55,9 @@ export CAPY_REPO="$ROOT"
 export CAPY_BASE_DIR="$BASE_DIR"
 export CAPY_SRC_USER="${MXL_TEST_USER_DIR:-/tmp/opencode/fakehome}"
 export CAPY_SRC_SAVES="${MXL_TEST_SAVE_DIR:-/tmp/opencode/fakesaves}"
-export CAPY_SRC_SAVES2="${MXL_TEST_SAVE_DIR2:-/tmp/claude-1000/honorific-sample}"
+SAVES2_DEFAULT=/tmp/claude-1000/honorific-sample
+[ -d "$ROOT/.cache/samples/honorific-sample" ] && SAVES2_DEFAULT="$ROOT/.cache/samples/honorific-sample"
+export CAPY_SRC_SAVES2="${MXL_TEST_SAVE_DIR2:-$SAVES2_DEFAULT}"
 if [ -z "${MXL_TEST_SAVE_DIR3:-}" ]; then
     MXL_TEST_SAVE_DIR3="$ROOT/.cache/samples/owlie"
     if [ ! -d "$MXL_TEST_SAVE_DIR3" ]; then

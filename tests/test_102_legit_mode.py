@@ -356,6 +356,87 @@ def dev_kit_item_vectors_give_their_expected_verdicts():
         v.check_required = required
     T.check(len(vectors) >= 40, f'{len(vectors)} vectors')
     T.eq(bad, [], 'vectors with other findings than expected')
+@T.test
+def legit_creator_hides_bases_that_cannot_drop():
+    """Legit Mode lists no base the server's tables can never spawn; with the mode off the same bases are offered."""
+    need()
+    import mxl_legit
+    import mxl_mock_gui as G
+    from mxl_rc_menu import _creator_for
+    if not mxl_legit.prepare():
+        T.skip('stock tables unavailable')
+    win = T.chartab()
+    cr = _creator_for(win)
+    v = mxl_legit._validator()
+    try:
+        G.set_legit(False)
+        free = {b.code for b in cr.bases()}
+        G.set_legit(True)
+        limited = {b.code for b in cr.bases()}
+    finally:
+        G.set_legit(False)
+    gone = {c for c in free if c.strip() in v.bases and v.base_unobtainable(c.strip())}
+    T.check(gone, 'the stock tables have bases that can never drop')
+    T.eq(free - limited, gone, 'Legit Mode hides exactly the unobtainable bases')
+    T.check(limited and limited <= free, 'everything else stays offered')
+
+
+@T.test
+def convert_raises_sockets_to_the_socket_affix_minimum():
+    """A Mechanist-type socket affix guarantees sockets at creation: fewer is refused and Convert raises them."""
+    need()
+    import mxl_legit
+    import mxl_legit_convert as C
+    import mxl_mock_gui as G
+    from mxl_creator import decode_blob, build_blob, FLAG_SOCKETED
+    from mxl_rc_menu import _creator_for
+    if not mxl_legit.prepare():
+        T.skip('stock tables unavailable')
+    win = T.chartab()
+    cr = _creator_for(win)
+    v = mxl_legit._validator()
+    G.set_legit(False)
+    try:
+        found = None
+        for code in ('plt ', 'ltp ', 'qui ', 'gth '):
+            if code not in win.data.bases:
+                continue
+            for kind, key in (('magicprefix', 'prefix'), ('magicsuffix', 'suffix')):
+                for idx, _l, _a in cr.affix_choices(kind, code, 99):
+                    if v.affixes[(kind, idx)][1].get('mod1code') == 'sock':
+                        found = code, key, idx
+                        break
+                if found:
+                    break
+            if found:
+                break
+        if not found:
+            T.skip('no socket affix offered on the test bases')
+        code, key, idx = found
+        spec = cr.new_spec('magic', code)
+        spec['ilvl'] = 99
+        spec[key] = idx
+        for m in cr.mods(spec):
+            if m.variable:
+                spec['rolls'][m.source] = m.max
+        blob, _r = cr.build(spec)
+        rec, kids = decode_blob(blob, win.data)
+        rec['sockets'] = 0
+        rec['flags'] &= ~FLAG_SOCKETED
+        rec.pop('socketed_count', None)
+        low = build_blob(rec, [], win.data, preserve_stat_order=True)
+        G.set_legit(True)
+        bad = [f.detail for f in mxl_legit.impossible(mxl_legit.check_item(low)) if f.rule == 'sockets']
+        T.check(bad and 'guarantees at least' in bad[0], f'too few sockets flagged: {bad}')
+        res = C.convert(low, win.data)
+        T.check(res.blob is not None and any(c.startswith('sockets 0 -> ') for c in res.changes), f'Convert: {res.changes}')
+        T.eq([f for f in mxl_legit.impossible(mxl_legit.check_item(res.blob)) if f.rule == 'sockets'], [],
+             'the sockets are legit after Convert')
+        T.check(decode_blob(res.blob, win.data)[0].get('sockets', 0) >= 1, 'at least one socket')
+    finally:
+        G.set_legit(False)
+
+
 def creator_offers_only_what_the_server_accepts():
     """Every magic affix the item creator offers (one base per item type, a low and a high item level), built at its
     max roll, passes the server's checker; the rare offers are the same rows with the rare flag (user: the creator

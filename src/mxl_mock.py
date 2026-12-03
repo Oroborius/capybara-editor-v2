@@ -17,7 +17,6 @@ import math
 import os
 import random
 import struct
-import time
 from fractions import Fraction
 import copy
 from functools import lru_cache
@@ -2910,6 +2909,9 @@ _QUESTS = bytes.fromhex('0100fd9ffd9ffd9ffd9ffd9ffd9f010001001d90791cfd9ffd9ffd9
 _WAYPOINTS = bytes.fromhex('0201ffffffff7f') + bytes(17)
 
 
+SAVE_STAMP = 1767225600                                 # 2026-01-01 UTC, the 'last saved' time of every generated save
+
+
 def _header(P):
     o = P['o']
     name = P['name'].encode('latin1')[:15]
@@ -2920,7 +2922,7 @@ def _header(P):
     h[0x25] = 15                                        # every act of every difficulty done
     h[0x28] = o['cls']
     h[0x29], h[0x2A], h[0x2B] = 0x10, 0x1E, o['level']
-    struct.pack_into('<III', h, 0x2C, 0, int(time.time()) & 0xFFFFFFFF, 0xFFFFFFFF)
+    struct.pack_into('<III', h, 0x2C, 0, SAVE_STAMP, 0xFFFFFFFF)   # fixed: same inputs, same bytes
     keys = [ENERGY_SHIELD, PRAYER, BATTLE_ORDERS, SMITE] + [0xFFFF] * 12
     struct.pack_into('<16I', h, 0x38, *keys)
     struct.pack_into('<4I', h, 0x78, SMITE, PRAYER, SMITE, PRAYER)
