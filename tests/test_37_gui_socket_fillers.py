@@ -8,6 +8,7 @@ Edit -> Replace that changes nothing stays byte-identical.
 The sample stash has no socketed item that is not a runeword: the test makes one - a unique armor with two gems
 built by the creator, plus the jewel socketed in a runeword of the sample character - and writes it into the stash."""
 import os
+import time
 import subprocess
 import sys
 
@@ -175,6 +176,48 @@ def fillers_are_listed_and_noop_replace_is_identical():
     commit(w)
     after = T.stash_snap(G.app.path, G.app.data)
     T.only_changed(before, after, what='no-op Replace of a socketed item')
+
+
+@T.test
+def socketed_jewel_can_be_opened_edited_and_saved_back():
+    """The jewel row has an Edit button: the jewel opens in its own Item Editor, and what it writes goes back into the
+    parent's socket (saved with Replace item), the other sockets untouched."""
+    import mxl_creator as C
+    key, gems, _jew = make_parent()
+    w = editor(key)
+    rows = w.filler_rows()
+    n = next(i for i, r in enumerate(rows) if r['code'] == 'jew ')
+    T.check(rows[n].get('index') is not None, 'the jewel row names its place (Edit needs it)')
+    it = w.cr.kid_item(w.spec, rows[n]['index'])
+    T.check(it is not None and it['code'].strip() == 'jew', 'the jewel parses for its own editor')
+    idx = rows[n]['index']
+    w.edit_kid(idx)                                    # the jewel opens in the Creator tab, as an Item Editor
+    T.pump(8)
+    import mxl_tabs
+    jw = mxl_tabs.built_owner('Creator')
+    T.check(jw is not None and jw is not w and jw.edit_item is not None and jw.edit_item['code'].strip() == 'jew',
+            'the jewel opened in its own Item Editor')
+    old_ilvl = jw.spec['ilvl']
+    new_ilvl = old_ilvl - 1 if old_ilvl > 1 else old_ilvl + 1
+    jw.set_field('ilvl', new_ilvl)
+    jw.commit()                                        # Replace item: back into the parent's socket
+    T.check(not G.boxes, f'boxes after the jewel Replace: {G.boxes}')
+    w = None
+    for _ in range(40):
+        T.pump(5)
+        time.sleep(0.05)
+        w = mxl_tabs.built_owner('Creator')
+        if w is not None and w is not jw and getattr(w, 'spec', None) is not None:
+            break
+    T.check(w is not None and w is not jw and w.edit_item is not None and w.edit_item['code'] != 'jew ',
+            'the parent editor comes back')
+    T.eq([r['code'] for r in w.filler_rows()], [r['code'] for r in rows], 'the parent editor has its sockets back')
+    commit(w)
+    (prec, kids), _it = entry(key)
+    T.eq([k['code'] for k in kids][:2], gems, 'the gems stay')
+    T.eq(kids[2]['ilvl'], new_ilvl, 'the jewel edit was saved into the socket')
+    T.eq(kids[2].get('x'), 2, 'the jewel keeps its socket')
+    verify_file(G.app.path, 'edited socketed jewel')
 
 
 @T.test

@@ -1239,6 +1239,7 @@ class CreatorWindow:
                 host = ttk.Frame(f)
                 host.grid(row=rr, column=1, sticky='w', pady=2)
                 ttk.Label(host, text=clean(x['name'])).pack(side='left')
+                self._filler_edit(host, x)
                 self._filler_x(host, filled.index(x))
             self._insert_row(row, f)
         elif ms:
@@ -1278,6 +1279,7 @@ class CreatorWindow:
                 host = ttk.Frame(f)
                 host.grid(row=rr, column=1, sticky='w', pady=2)
                 ttk.Label(host, text=clean(x['name'])).pack(side='left')
+                self._filler_edit(host, x)
                 self._filler_x(host, filled.index(x))
             self._insert_row(row, f)
         n_img = cr.image_count(code)
@@ -2763,6 +2765,40 @@ class CreatorWindow:
     def _filler_x(self, host, n):
         """The x button that takes socket filler n (Creator.fillers) out of its socket, right of its field."""
         ttk.Button(host, text='x', width=2, command=lambda n=n: self.remove_filler(n)).pack(side='left', padx=(4, 0))
+
+    def _filler_edit(self, host, x):
+        """An original socketed item with stats of its own (a jewel...): Edit opens it in an Item Editor of its own."""
+        if x.get('kind') != 'item' or x.get('index') is None:
+            return
+        ttk.Button(host, text=T('cr.socket_edit', 'Edit'), width=5,
+                   command=lambda i=x['index']: self.edit_kid(i)).pack(side='left', padx=(6, 0))
+
+    def edit_kid(self, index):
+        """Opens socketed item `index` in its own Item Editor; Replace writes it back into this item's socket."""
+        if self.spec is None:
+            return
+        try:
+            it = self.cr.kid_item(self.spec, index)
+        except Exception as err:
+            it = None
+            self.set_status(str(err), error=True)
+        if it is None:
+            return
+
+        spec, pit, ptarget, plabel, data = self.spec, self.edit_item, self.target, self.target_label, self.data
+        app = self.app
+
+        def write(blob):
+            self.cr.replace_kid(spec, index, blob)
+
+            def back():
+                win = CreatorWindow(app, edit_item=pit, target=ptarget, target_label=plabel, data=data)
+                if getattr(win, 'cr', None) is not None and win.edit_item is not None:
+                    win.load_spec(spec)
+                    win.set_status(T('cr.socket_edited', 'Socketed item updated: Replace item to save'))
+            app.root.after(150, back)
+            return T('cr.socket_edited', 'Socketed item updated: Replace item to save')
+        CreatorWindow(self.app, edit_item=it, target=write, target_label=T('cr.socket_label', 'the socket'), data=self.data)
 
     def copied_filler(self):
         """(bytes, name) of the copied item (Copy) when it is a socket filler (gem, rune, jewel...), else None."""

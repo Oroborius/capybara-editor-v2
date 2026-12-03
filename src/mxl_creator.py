@@ -2961,6 +2961,28 @@ class Creator:
         else:
             spec['_kept'] = [i for i in spec['_kept'] if i != f['index']]
 
+    def kid_item(self, spec, index):
+        """The socketed item `index` (a fillers() 'item' entry's index) of an edited item, parsed so that the Item
+        Editor can open it (jewels...: their stats are their own), or None."""
+        o = spec.get('_orig')
+        if not o or not 0 <= index < len(o['kids']):
+            return None
+        from mxl_save import blob_item
+        return blob_item(bytes(o['kids'][index]), self.data)
+
+    def replace_kid(self, spec, index, blob):
+        """Puts an edited socketed item (its bytes, from the Item Editor) back into socket `index` of the edited
+        item, at the place the old one had. Raises CreateError."""
+        o = spec.get('_orig')
+        if not o or not 0 <= index < len(o['kids']):
+            raise CreateError(T('cr.err.kid_gone', 'the socketed item is no longer there'))
+        rec, n = decode_item(bytes(blob), self.data)
+        if n != len(blob) or rec['flags'] & FLAG_SOCKETED:
+            raise CreateError(T('cr.err.add_filler_kids', 'an item with socketed items cannot go into a socket'))
+        old = decode_item(o['kids'][index], self.data)[0]
+        o['kids'][index] = encode_item(dict(rec, location=LOC_SOCKETED, equipped=0, x=old.get('x', index), y=0, panel=0),
+                                       self.data)
+
     def clear_fillers(self, spec):
         """Empties every socket of a spec; a runeword keeps its runes (they are the runeword)."""
         if spec.get('quality') != 'runeword':
