@@ -245,7 +245,7 @@ class CharacterWindow(StatEditMixin):
         except Exception:
             dark = False
         self.dark = tk.BooleanVar(value=dark)
-        self.scroll.bind('<Configure>', self._fit_stats, add='+')
+        self.scroll.bind('<Configure>', lambda e: self._fit_event('_fit_stats'), add='+')
         self._build_skills()
         self._build_equipment()
         self._build_progress()
@@ -1253,7 +1253,7 @@ class CharacterWindow(StatEditMixin):
         else:
             self.sktree = mxl_skilltree.SkillTree(f, self)
         self.sktree.frame.pack(fill='both', expand=True)
-        self.scroll.bind('<Configure>', self._fit_skills, add='+')
+        self.scroll.bind('<Configure>', lambda e: self._fit_event('_fit_skills'), add='+')
 
     def _fit_skills(self, _e=None):
         tree = getattr(self, 'sktree', None)
@@ -1435,6 +1435,25 @@ class CharacterWindow(StatEditMixin):
                 pass
         try:
             self.scroll.after(40, again)
+        except tk.TclError:
+            pass
+
+    def _fit_event(self, name):
+        """<Configure> of the scroll area: one fit once the pending geometry is done, and none when the area has
+        the size it was last fitted to (a move, or the burst of events of one resize)."""
+        jobs = self.__dict__.setdefault('_fit_jobs', {})
+        if jobs.get(name) is not None:
+            return
+        try:
+            wh = (self.scroll.winfo_width(), self.scroll.winfo_height(), self.tab.get())
+            if self.__dict__.setdefault('_fit_seen', {}).get(name) == wh:
+                return
+
+            def run():
+                jobs[name] = None
+                self._fit_seen[name] = (self.scroll.winfo_width(), self.scroll.winfo_height(), self.tab.get())
+                getattr(self, name)()
+            jobs[name] = self.top.after_idle(run)
         except tk.TclError:
             pass
 

@@ -806,6 +806,9 @@ class CreatorWindow:
         try:
             if self.top.winfo_exists():
                 self.cr.inplace_recipes()
+                import threading
+                cr = self.cr        # the orange-text index (~200 ms, first open of an item with a text stat): a thread
+                threading.Thread(target=lambda: cr.orange_texts(), name='orange-warm', daemon=True).start()
         except Exception:
             pass
 

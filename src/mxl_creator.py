@@ -857,6 +857,9 @@ def _clean_orange(name):
     return ' '.join(part.strip() for part in txt.split('\n') if part.strip())
 
 
+_CUBE_MOD = struct.Struct('<iHhhH')
+
+
 class Creator:
     """Catalogs and legit generation of items, on top of mxl_data.Data."""
 
@@ -2368,14 +2371,15 @@ class Creator:
         recipes add (the reagents' 377 text, Vial of Elder Blood's text + the 20% voidtouched state 98/505).
         Mods with a value <= 0 are left out (those rows take a stat away)."""
         out = []
+        nprops = len(self.data.props)
         for r in _rows(self.data, 'cubemain'):
             if len(r) < 0x4C + 3 * 0x54 or not r[0]:
                 continue
             for slot in range(3):
                 mods = []
-                for j in range(5):
-                    p, pa, lo, _hi, _ch = struct.unpack_from('<iHhhH', r, 0x4C + 0x54 * slot + 24 + 12 * j)
-                    if 0 <= p < len(self.data.props) and lo > 0:
+                at = 0x4C + 0x54 * slot + 24
+                for p, pa, lo, _hi, _ch in _CUBE_MOD.iter_unpack(r[at:at + 60]):
+                    if 0 <= p < nprops and lo > 0:
                         mods.append({'prop': p, 'param': pa, 'min': lo})
                 if mods:
                     out.append(mods)

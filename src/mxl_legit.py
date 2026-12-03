@@ -142,10 +142,16 @@ def log_info(msg):
 def prepare():
     """Loads the stock tables (a few seconds the first time); never raises."""
     try:
-        _validator()
-        return True
+        v = _validator()
     except Exception:
         return False
+    try:                                # the string tables the first unique / set check reads (~100 ms): now, not on the first draw
+        from d2bt.itemgen import required_stats
+        with _no_text():
+            required_stats(v, 7, 0, '', 99)
+    except Exception:
+        pass
+    return True
 
 
 def _finding(item, rule, detail, severity=IMPOSSIBLE):
@@ -165,8 +171,23 @@ def craft_ilvl_cap():
         return 98
 
 
+_CHAR_VERDICT = {}
+
+
 def check_character(data):
-    """Findings of the bytes of a .d2s (an unreadable save counts as hacked, like the server)."""
+    """Findings of the bytes of a .d2s (an unreadable save counts as hacked, like the server). Cached by the bytes:
+    a save checks the file as it was (just checked on load) and as it will be."""
+    import hashlib
+    key = (game_dir(), hashlib.blake2b(bytes(data), digest_size=16).digest())
+    hit = _CHAR_VERDICT.get(key)
+    if hit is None:
+        hit = _CHAR_VERDICT[key] = _check_character(data)
+        while len(_CHAR_VERDICT) > 8:
+            _CHAR_VERDICT.pop(next(iter(_CHAR_VERDICT)))
+    return list(hit)
+
+
+def _check_character(data):
     import os
     import tempfile
     from d2bt.lint.savescan import SaveError, UnknownStatError
@@ -181,12 +202,42 @@ def check_character(data):
             return [_finding('character', 'stat', f'{e} (hacked)')]
         except (SaveError, IndexError, KeyError, ValueError) as e:
             return [_finding('character', 'unreadable', str(e))]
-        return v.validate(char)
+        with _no_text():
+            return v.validate(char)
     finally:
         try:
             os.remove(path)
         except OSError:
             pass
+
+
+_NO_TEXT = __import__('threading').local()
+
+
+def _skip_display_text():
+    """validate_item only needs which stats a unique / set / runeword item must carry: required_stats also builds a
+    tooltip line for each (~65 % of a check, unused there). Its text is blanked on this thread while a check runs;
+    other callers (the converter) keep the real text."""
+    from d2bt.itemgen import statvocab
+    if not getattr(statvocab.display, '_capy_wrapped', False):
+        real = statvocab.display
+
+        def display(*a, **k):
+            return '' if getattr(_NO_TEXT, 'on', False) else real(*a, **k)
+        display._capy_wrapped = True
+        statvocab.display = display
+
+
+class _no_text:
+    def __enter__(self):
+        try:
+            _skip_display_text()
+            _NO_TEXT.on = True
+        except Exception:
+            pass
+
+    def __exit__(self, *exc):
+        _NO_TEXT.on = False
 
 
 def check_item(blob):
@@ -204,8 +255,9 @@ def check_item(blob):
     except (SaveError, IndexError, KeyError, ValueError) as e:
         return [_finding('item', 'unreadable', str(e))]
     out = []
-    for it in items:
-        out.extend(v.validate_item(it))
+    with _no_text():
+        for it in items:
+            out.extend(v.validate_item(it))
     return out
 
 

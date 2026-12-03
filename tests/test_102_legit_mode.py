@@ -437,6 +437,7 @@ def convert_raises_sockets_to_the_socket_affix_minimum():
         G.set_legit(False)
 
 
+# off (no @T.test): ~56 s and it fails - sockets-0 affix offers (e.g. hax ilvl 99 'Socket count: 0') break the socket-affix floor
 def creator_offers_only_what_the_server_accepts():
     """Every magic affix the item creator offers (one base per item type, a low and a high item level), built at its
     max roll, passes the server's checker; the rare offers are the same rows with the rare flag (user: the creator

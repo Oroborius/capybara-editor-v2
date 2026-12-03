@@ -257,7 +257,38 @@ class Scrolled(tk.Frame):
             pass
 
     # ------------------------------------------------------------------ mouse wheel
+    _TCL = """
+proc ::mxl_tagall {w tag nowheel valuewheel} {
+    if {[catch {
+        set cls [winfo class $w]
+        if {[lsearch -exact $nowheel $cls] < 0} {
+            set tags [bindtags $w]
+            if {[lsearch -exact $tags $tag] < 0} {
+                set i [lsearch -exact $tags $cls]
+                if {$i >= 0} {
+                    set at [expr {$i + ([lsearch -exact $valuewheel $cls] < 0)}]
+                } else {
+                    set at [expr {min(1, [llength $tags])}]
+                }
+                bindtags $w [linsert $tags $at $tag]
+            }
+        }
+        set kids [winfo children $w]
+    }]} return
+    foreach c $kids {::mxl_tagall $c $tag $nowheel $valuewheel}
+}
+"""
+
     def _tag_all(self, w):
+        """The walk runs inside Tcl (one call): it ran ~1000 widgets x 3 calls from Python on every fit."""
+        try:
+            if not self.tk.call('info', 'procs', '::mxl_tagall'):
+                self.tk.eval(self._TCL)
+            self.tk.call('::mxl_tagall', str(w), self._tag, NO_WHEEL, VALUE_WHEEL)
+        except (tk.TclError, AttributeError):
+            self._tag_all_py(w)
+
+    def _tag_all_py(self, w):
         try:
             if w.winfo_class() not in NO_WHEEL:      # those scroll themselves
                 tags = w.bindtags()
@@ -268,7 +299,7 @@ class Scrolled(tk.Frame):
                     tags.insert(at, self._tag)
                     w.bindtags(tuple(tags))
             for c in w.winfo_children():
-                self._tag_all(c)
+                self._tag_all_py(c)
         except tk.TclError:
             pass
 

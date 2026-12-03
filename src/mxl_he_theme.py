@@ -329,12 +329,32 @@ def _style(root):
 
 
 # ---------------------------------------------------------------------------------------------- install
+_PATHS = """proc ::mxl_he_paths {w} {
+    set r $w
+    foreach c [winfo children $w] {append r " " [::mxl_he_paths $c]}
+    return $r
+}"""
+
+
+def _tree_signature(root):
+    """The names of every widget (one Tcl call) with the palette in force; None when it cannot be read."""
+    try:
+        if not root.tk.call('info', 'procs', '::mxl_he_paths'):
+            root.tk.eval(_PATHS)
+        return hash((root.tk.call('::mxl_he_paths', '.'), HE_BG, HE_BTN, HE_ENTRY, V.active()))
+    except (tk.TclError, RuntimeError, AttributeError):
+        return None
+
+
 def _tick(root):
     """Re-walk the app every _state['tick'] ms: late-built widgets (the creator's lists are rebuilt
     constantly) also end up in the Hero-Editor look."""
     try:
         if root.winfo_exists():
-            _theme_top(root)
+            sig = _tree_signature(root)
+            if sig is None or sig != _state.get('sig'):     # nothing built or palette changed since: nothing to paint
+                _state['sig'] = sig
+                _theme_top(root)
             root.after(_state['tick'], _tick, root)
     except (tk.TclError, RuntimeError, AttributeError):
         pass

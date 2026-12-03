@@ -15,18 +15,27 @@ SIZES = (1.0, 1.15, 1.3, 1.5, 1.75, 2.0)
 _ZOOM = [None]                      # the window's Zoom (one main window)
 
 
+_TS = [0.0, 1.0]                    # (time read, value): every <Map> asks, and settings.get reads the file each time
+
+
 def text_size():
+    import time
+    now = time.monotonic()
+    if now - _TS[0] < 1.0:
+        return _TS[1]
     try:
         import settings
         v = float(settings.get('text_size') or 1.0)
     except Exception:
         v = 1.0
-    return min(SIZES[-1], max(1.0, v))
+    _TS[0], _TS[1] = now, min(SIZES[-1], max(1.0, v))
+    return _TS[1]
 
 
 def set_text_size(v):
     import settings
     settings.put('text_size', float(v))
+    _TS[0] = 0.0
     z = _ZOOM[0]
     if z is not None:
         z.apply()
@@ -97,6 +106,9 @@ class Zoom:
     def _configure(self, event):
         if event.widget is not self.top:
             return
+        if not os.environ.get('MXL_DRAG_ZOOM'):
+            return                          # the window size does not scale anything (target()): only Menu > Text size
+                                            # does, and widgets built later catch up on <Map> - no walk of the whole tree
         if self.job is not None:
             self.top.after_cancel(self.job)
         self.job = self.top.after(150, self.apply)
