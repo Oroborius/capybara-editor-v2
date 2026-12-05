@@ -911,6 +911,7 @@ ABS_LVL_LINE = 63                    # absorb by character level line value (x c
 # not) - several lines give one garbled field, not the sum. So: one by-time line per element, on gear / a jewel.
 ABS_TIME_KINDS = ('gear', 'jewel', 'set')
 # per element: (name, flat res, max res, res / lvl, absorb / lvl, absorb by time)
+ABS_FLAT_ID = {'cold': 149, 'fire': 143, 'light': 145}   # flat absorb: adds to the by-level and by-time absorb
 ELEMENTS = (('cold', 43, 44, 230, 234, 288), ('fire', 39, 40, 231, 235, 289), ('light', 41, 42, 232, 236, 290))
 RESISTANCES = tuple(row[:4] for row in ELEMENTS) + (('poison', 45, 46, 233),)
 SWITCH_RES_KEYS = {name: f'res_{name}_b' for name, *_ in RESISTANCES}
@@ -1443,11 +1444,12 @@ def analyze(model, side=None, bo=False, energy=False, *, targets=None):
     v['absorb'] = {}
     for name, flat, mx, rl, al, at in ELEMENTS:
         lvl = Fraction(T.get(al, 0) * clvl, 8)
-        if not lvl and not tv.get(at):
+        fa = T.get(ABS_FLAT_ID[name], 0)
+        if not lvl and not tv.get(at) and not fa:
             continue
         res = element_res(T.get(flat, 0), T.get(rl, 0), clvl, T.get(mx, 0))
-        v['absorb'][name] = dict(res=res, need=absorb_need(res), lvl=lvl, time=tv.get(at, 0),
-                                 total=lvl + tv.get(at, 0))
+        v['absorb'][name] = dict(res=res, need=absorb_need(res), lvl=lvl, time=tv.get(at, 0), flat=fa,
+                                 total=lvl + tv.get(at, 0) + fa)
     ab = max([a['total'] for a in v['absorb'].values()] or [0])
     v['best_mana'] = best_mana(target_tk, ab) if ab else None
     C = list(defense_checks(T, clvl, v['absorb'], targets, t['side'])) if targets is not None else []
@@ -2932,20 +2934,23 @@ def absorb_plan(o, nl):
         res = element_res(int(o['res_flat']), int(o['rl_' + name]), clvl)
         need = absorb_need(res)
         typed = int(o.get('abs_' + name) or 0)         # a typed TOTAL absorb for this element replaces the need
+        fa = max(0, int(o.get('abs_flat') or 0)) if typed else 0      # the flat absorb lines count in that total
         vals = None
-        if typed:
-            vals, tv = absorb_fill_exact(typed, clvl, nl)
+        if typed and typed <= fa:
+            vals, tv = [], []
+        elif typed:
+            vals, tv = absorb_fill_exact(typed - fa, clvl, nl)
             n = len(vals)
             if tv and not by_time:
-                vals, tv = split(min(63 * nl, -(-typed * 8 // clvl)), ABS_LVL_LINE), []
+                vals, tv = split(min(63 * nl, -(-(typed - fa) * 8 // clvl)), ABS_LVL_LINE), []
                 n = len(vals)
         else:
             n, tv = absorb_fill(need, clvl, nl)
         if tv and not typed and (not by_time or res <= HELL_RES or len(tv) > nl):
             n, tv = nl, []                              # no by time: every list's by-clvl line
-        out[name] = dict(res=res, need=need, lvl=n, time=tv, vals=vals,
+        out[name] = dict(res=res, need=need, lvl=n, time=tv, vals=vals, flat=fa,
                          total=(Fraction(sum(vals) * clvl, 8) if vals is not None else Fraction(ABS_LVL_LINE * clvl, 8) * n)
-                         + sum(tv))
+                         + sum(tv) + fa)
     return out
 
 
@@ -3848,7 +3853,8 @@ def fit(preset, fields, pre):
         for name, a in P['o']['absorb'].items():            # a typed absorb is filled as far as the lists go
             k, top = 'abs_' + name, int(a['total'])
             if k in fields and (_parse(k, fields[k]) or 0) > top + 8:
-                fields[k], notes[k] = str(top), f"at most {top} ({len(P['lists'])} stat lists)"
+                fields[k], notes[k] = str(top), (f"at most {top} ({len(P['lists'])} stat lists by level"
+                                                 + (', 1 by time' if a['time'] else '') + (f", {a['flat']} flat" if a.get('flat') else '') + ')')
         break
     return fields, notes
 

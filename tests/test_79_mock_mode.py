@@ -774,6 +774,24 @@ def typed_prayer_counts_on_a_funky_preset():
 
 
 @T.test
+def flat_absorb_counts_in_the_total_absorb():
+    """The total absorb of an element = by-level lines x clvl / 8 + the by-time line + the flat absorb lines."""
+    E = engine()
+    M = E.M
+    pre = M.prefill('mock_high')
+    a = M.fit('mock_high', {'abs_cold': '9999999', 'abs_flat': '0'}, pre)[0]['abs_cold']
+    b, notes = M.fit('mock_high', {'abs_cold': '9999999', 'abs_flat': '5000'}, pre)
+    T.eq(int(b['abs_cold']) - int(a), 5000, 'the flat absorb raises the maximum')
+    T.check('5000 flat' in notes['abs_cold'] and 'by time' in notes['abs_cold'], notes['abs_cold'])
+    raw, P = M.generate('mock_high', 'Fa', abs_cold=150000, abs_flat=5000)
+    m = M.model_from_plan(P, raw)
+    got = M.analyze(m, 'A')['values']['absorb']['cold']
+    T.eq((got['flat'], int(got['total'])), (5000, 150000), 'the typed total lands with the flat lines counted')
+    mc = M.model_from_character(E.MC.Character(M.write_new(raw, _gen_dir(), 'Fa'), E.data))
+    T.eq(int(M.analyze(mc, 'A')['values']['absorb']['cold']['total']), 150000, 'the written save agrees')
+
+
+@T.test
 def fields_max_out_at_what_the_stat_lists_hold():
     E = engine()
     M = E.M
