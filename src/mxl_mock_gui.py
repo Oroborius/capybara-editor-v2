@@ -1082,7 +1082,7 @@ class MockPage:
         self.last = path
         self.defense_targets = M.defense_targets(P)
         self.status.configure(text=T('mock.written', 'Written: {file}', file=os.path.basename(path)) + '  '
-                              + M.plan_line(P, raw), foreground=COLORS[M.GOOD])
+                              + M.plan_line(P, raw), foreground=COLORS[M.GOOD if len(raw) < M.FILE_LIMIT else M.BAD])
         self.summary.show(M.model_from_plan(P, raw), M.PRESET_ROLE[key])
         snap = self.snapshot()                     # the inputs as they are, before the window is rebuilt
         try:
@@ -1099,7 +1099,7 @@ class MockPage:
             try:
                 live.summary.show(M.model_from_plan(P, raw), M.PRESET_ROLE[key])
                 live.status.configure(text=T('mock.written', 'Written: {file}', file=os.path.basename(path)) + '  '
-                                      + M.plan_line(P, raw), foreground=COLORS[M.GOOD])
+                                      + M.plan_line(P, raw), foreground=COLORS[M.GOOD if len(raw) < M.FILE_LIMIT else M.BAD])
             except tk.TclError:
                 pass
             live.analyze()

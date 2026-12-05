@@ -927,6 +927,27 @@ def stat_totals_limited_by_file_size_not_made_up_caps():
 
 
 @T.test
+def ignore_fs_checks_generates_saves_over_8_kb():
+    """Ignore FS Checks: the 8 KB file size checks (the form's estimate and the generated file) are skipped, the
+    size is still shown; off by default and without effect on a save that fits."""
+    M = engine().M
+    pre = M.prefill('mock_high')
+    T.eq(pre['ignore_fs'], False, 'off by default')
+    T.eq(M.generate('mock_high', 'Mock', ignore_fs=True)[0], M.generate('mock_high', 'Mock')[0], 'same save when it fits')
+    big = dict(pre, res_cold='60000', res_fire='60000', res_light='60000', curse_res='15000', mdr='3000', ow='5000',
+               ith_inv='30')
+    errs = M.validate('mock_high', big, pre)[3]
+    T.check('8 KB save limit' in str(errs), f'refused without the option: {errs}')
+    over, raw, P, errs = M.validate('mock_high', dict(big, ignore_fs=True), pre)
+    T.eq(errs, {}, 'accepted with the option')
+    T.check(len(raw) >= M.FILE_LIMIT, f'{len(raw)} bytes')
+    T.check('OVER the 8 KB' in M.plan_line(P, raw), 'the size is still pointed out')
+    T.eq(int.from_bytes(raw[8:12], 'little'), len(raw), 'file size in the header')
+    T.eq(int.from_bytes(raw[12:16], 'little'), M.checksum(raw), 'checksum')
+    T.eq(M.edited({'ignore_fs': True}, pre), {'ignore_fs': True}, 'an edit field')
+
+
+@T.test
 def prayer_drain_energy_vitality_and_dtm_ceiling():
     """Prayer drains 1 + 0.1875 (L - 1) per source per pulse; item Energy (stat 1) / Vitality (stat 3) add after
     the % boost (in game: sorceress 1000 base, +50%, +90 Energy / Vitality -> 1680 mana and life); the

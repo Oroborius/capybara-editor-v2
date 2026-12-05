@@ -2000,6 +2000,7 @@ def options(preset='mock_high', **over):
     o.setdefault('switch', None)
     o['smite_max'] = bool(o.get('smite_max', False))
     o['no_med_weapon'] = bool(o.get('no_med_weapon', False))
+    o['ignore_fs'] = bool(o.get('ignore_fs', False))
     o['holy_shield_cast'] = max(0, min(99, int(o.get('holy_shield_cast') or 0)))
     o['shield'] = shield_code(o.get('shield')) if o.get('shield') else SHIELD_DEFAULT
     if o['shield'] != SHIELD_DEFAULT and o['shield'] not in {c for c, _a, _b in shield_bases(int(o['cls']))}:
@@ -2228,7 +2229,8 @@ def _plan(preset='mock_high', name='Mock', **over):
             if o['tk'] == 30 and m < 2097153:
                 raise PlanError(f'{key} {m}: at TK30 skip the first negative band (the rolling zero 1048576 is '
                                 'a protective barrier): use 2097153-3145727', key=key)
-    _defaults = (("shield", SHIELD_DEFAULT), ("weapon_base", WEAPON_DEFAULT), ("armor_base", ARMOR_DEFAULT))
+    _defaults = (("shield", SHIELD_DEFAULT), ("weapon_base", WEAPON_DEFAULT), ("armor_base", ARMOR_DEFAULT),
+                 ("ignore_fs", False), ("ignore_fs", True))     # never part of the save
     rng = random.Random(f'{name}/{preset}/{sorted((k, str(v)) for k, v in o.items() if (k, v) not in _defaults)}')
     units = []
     gear = list(GEAR) + ([WEAPON] if o['weapon'] else [])
@@ -3071,7 +3073,7 @@ def generate(preset='mock_high', name='Mock', *, allow_invalid_name=False, **ove
             cap = AURA_LINE_MAX * sum(1 for s in P['lists'] if s.unit.kind != 'charm')
             P = plan(preset, name, **dict(over, thorns=th, barbs=pick_barbs(th, max(ba, cap), dr, pct, es)))
     raw = build(P)
-    if len(raw) >= FILE_LIMIT:
+    if len(raw) >= FILE_LIMIT and not o['ignore_fs']:
         hint = ' (includes the stashed regular swap charms)' if o['ith_inv'] else ''
         raise PlanError(f'{len(raw)} bytes: over the 8 KB save limit{hint}')
     return raw, P
@@ -3386,7 +3388,8 @@ FIELDS = (
                    ('mana', 'Mana (with BO)', 'int', (1, 16777215)),
                    ('bo', 'BO level', 'int', (0, 99)), ('level', 'Character level', 'int', (99, 127)),
                    ('cls', 'Class', 'choice', CLASSES), ('position', 'Position', 'choice', tuple(POSITIONS)),
-                   ('enemy_aura', 'Enemy aura', 'choice', ('preset',) + tuple(ENEMY_AURA_MANA)))),
+                   ('enemy_aura', 'Enemy aura', 'choice', ('preset',) + tuple(ENEMY_AURA_MANA)),
+                   ('ignore_fs', 'Ignore FS Checks', 'bool', None))),
     ('Life / regen', (('life', 'Life (with BO)', 'int', (1, ROLL - 1)), ('med', 'Meditation level', 'int', (0, UNCAPPED)),
                       ('regen', 'Mana regen % per line', 'int', (0, 255)),
                       ('replenish', 'Replenish life (bulk lines)', 'bool', None),
@@ -3521,6 +3524,8 @@ HINTS = dict(tk='hard TK points 0-99 (default 31; 31: band 524288, 30: funky 104
              ias='increased attack speed', frw='faster run / walk', fhr='faster hit recovery (clones -36)',
              fcr='faster cast rate', nv_ias='non-visible attack rate (stat 68, 97 per line)',
              nv_frw='non-visible velocity (stat 67, 97 per line)', dopplezon='NV state Dopplezon on a charm',
+             ignore_fs='Ignore file size checks: generate the save even when it is over the 8 KB limit (8191 bytes). '
+                       'The game may refuse to load such a save',
              no_med_weapon='weapon switch: no Meditation aura on the weapon or shield of either set; the mana regen % lines make up the roll-over cap instead (needs more lists)',
              just_hit='NV state Just Hit on a charm', holy_shield='NV state Holy Shield on a charm (no smite damage)',
              holy_shield_cast='optional (default 0 = off): Holy Shield skill level on the shield (oskill), cast before the duel: its damage '
@@ -3732,7 +3737,7 @@ def validate(preset, fields, pre):
     try:
         over = edited(fields, pre)
         vals = dict(pre, **over)
-        if size_estimate(vals)[1] >= FILE_LIMIT:
+        if not vals.get('ignore_fs') and size_estimate(vals)[1] >= FILE_LIMIT:
             raise PlanError(size_message(vals))
         try:
             raw, P = generate(preset, 'Mock', **over)
@@ -3751,7 +3756,8 @@ def plan_line(P, raw):
     st = 'funky' if b['funky'] else 'good' if b['good'] else 'BAD'
     mana_label = 'mana after charm swaps' if P['o']['ith_inv'] else 'mana'
     return (f"{mana_label} {_num(P['mana']['mana'])} ({st}), off-screen {_num(b['offscreen'])}, lists {len(P['lists'])}/198, "
-            f"{len(raw)}/{FILE_LIMIT - 1} bytes")
+            f"{len(raw)}/{FILE_LIMIT - 1} bytes"
+            + (' (OVER the 8 KB save limit)' if len(raw) >= FILE_LIMIT else ''))
 
 
 # ---------------------------------------------------------------------------------- names and writing
