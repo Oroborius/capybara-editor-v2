@@ -1848,6 +1848,7 @@ def equippable_uses_the_real_level_not_the_masked_one():
     if not AVAILABLE:
         T.skip('vanilla game data or sample character is unavailable')
     import os
+    import time
     import mxl_mock as M
     import mxl_tabs
     from mxl_char_gui import requirements_unmet
@@ -1866,13 +1867,23 @@ def equippable_uses_the_real_level_not_the_masked_one():
         T.pump(10)
         cw = mxl_tabs.built_owner('Character')
         T.eq((cw.ch.level, cw.ch.field('level')), (12, 127), 'masked 12, real 127')
+        from mxl_char_gui import req_char
+        own = req_char(cw)                                # right after the switch app.char may still be the old one
+        T.eq((own['name'], os.path.basename(own['path'])), ('ZzMasked', 'ZzMasked.d2s'), 'the window checks its own character')
+        for _ in range(40):
+            if win.app.char['name'] == 'ZzMasked':
+                break
+            time.sleep(0.05)
+            T.pump(5)
         char = win.app.char
+        T.eq(char['name'], 'ZzMasked', 'the app follows')
         cr = _creator_for(cw)
         row = next(k for k, label, _r in cr.uniques() if label.startswith('Harlequin Crest'))
         blob, _r = cr.build(cr.new_spec('unique', None, row))
         it = blob_item(blob, win.data)
         T.check(host_unmet(it, win.data, char), 'at the masked level 12 the level 62 helm would be refused')
         T.check(not requirements_unmet(it, win.data, char), 'at the real level 127 it is equippable')
+        T.check(not requirements_unmet(it, win.data, own), 'also right after the switch')
     finally:
         os.remove(path)
 

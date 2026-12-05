@@ -21,7 +21,7 @@ from mxl_format import FormatError
 from mxl_gui_detail import item_color, LAYERS_SHOWN
 from mxl_gfx import icon_layers, icon_name, ICON_CELL
 from paths import ICONS_DIR
-from mxl_char_gui import requirements_unmet   # the real level, not the masked one
+from mxl_char_gui import req_char, requirements_unmet   # the real level, not the masked one
 from mxl_theme import BG, GRID_LINE, EMPTY, CELL_OK, CELL_KO, SELECTION, DROP_OK, DROP_KO, blend
 import mxl_char as MC
 from mxl_char import Character, CharError, INV_W, INV_H, MERC_SLOTS, SLOT_NAMES, slot_name
@@ -372,7 +372,7 @@ class MainInventory:
         return self.data.base(it['code']).size
 
     def draw_item(self, cv, it, x0, y0, x1, y1, sel, check_req=True, blob=None):
-        d, char = self.data, self.app.char
+        d, char = self.data, req_char(self)
         try:
             unmet = check_req and char is not None and requirements_unmet(it, d, char)
         except Exception:
@@ -563,7 +563,7 @@ class MainInventory:
             self.draw_item_d2(cv, it, x0, y0, x0 + w * c, y0 + h * c, e is self.selected, blob=e.blob)
 
     def draw_item_d2(self, cv, it, x0, y0, x1, y1, sel, check_req=True, blob=None):
-        d, char = self.data, self.app.char
+        d, char = self.data, req_char(self)
         try:
             unmet = check_req and char is not None and requirements_unmet(it, d, char)
         except Exception:
@@ -874,7 +874,7 @@ class MainInventory:
         if where[0] != 'slot' or merc or self.app.char is None:
             return True
         try:
-            unmet = requirements_unmet(it, self.data, self.app.char)
+            unmet = requirements_unmet(it, self.data, req_char(self))
         except Exception:
             unmet = False
         if not unmet:

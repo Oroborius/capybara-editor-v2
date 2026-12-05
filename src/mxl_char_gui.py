@@ -33,6 +33,18 @@ def requirements_unmet(it, data, char):
     return _host_requirements_unmet(it, data, char)
 
 
+def req_char(win):
+    """The character the requirements are checked against: the window's own. After a switch app.char still is the
+    previous character for a moment (the collector reads it in the background)."""
+    char, ch = win.app.char, getattr(win, 'ch', None)
+    try:
+        if char is not None and ch is not None and os.path.abspath(char['path']) != os.path.abspath(ch.path):
+            return dict(char, name=ch.name, path=ch.path, cls=ch.cls, level=int(ch.field('level')) or ch.level)
+    except Exception:
+        pass
+    return char
+
+
 from mxl_theme import BG, GRID_LINE, EMPTY, CELL_OK, CELL_KO, SELECTION, blend
 import mxl_char as MC
 from mxl_char import Character, CharError, SLOT_NAMES, MERC_SLOTS, INV_W, INV_H, WAYPOINTS, DIFFICULTIES
@@ -641,7 +653,7 @@ class CharacterWindow(StatEditMixin):
 
     def draw_item(self, cv, it, x0, y0, x1, y1, selected, blob=None):
         d = self.data
-        unmet = (not self.is_merc()) and self.app.char is not None and requirements_unmet(it, d, self.app.char)
+        unmet = (not self.is_merc()) and self.app.char is not None and requirements_unmet(it, d, req_char(self))
         bg = CELL_KO if unmet else CELL_OK
         if self.vanilla_he:
             bg = '#5b1d12' if unmet else '#141414'
@@ -1074,7 +1086,7 @@ class CharacterWindow(StatEditMixin):
                 if spot is None:
                     raise CharError(T('ch.err.inv_full', 'no free place in the inventory'))
                 where = ('inv',) + spot
-            if where[0] == 'slot' and not merc and app.char is not None and requirements_unmet(it, self.data, app.char):
+            if where[0] == 'slot' and not merc and app.char is not None and requirements_unmet(it, self.data, req_char(self)):
                 if not messagebox.askyesno(T('ch.equip', 'Equip'), T('ch.equip_ask', 'The character does not meet the requirements '
                                            'of this item: it will be inactive until he does. Equip anyway?'), parent=self.top):
                     return
