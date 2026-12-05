@@ -1767,7 +1767,19 @@ JEWELS = 7
 CHARM_COUNT = 40
 # Prayer sources the layout can hold: every charm, every gear item and every socketed jewel (a source per unit)
 PRAYER_SOURCE_MAX = CHARM_COUNT + len(GEAR) + 1 + JEWELS * (sum(g[4] for g in GEAR) + 1)
-ITH_STASH_MAX = 100                  # Ith charms in the stash (10 x 10 cells)
+ITH_STASH_MAX = 100                  # the form's limit of extra Ith charms; stash_grid() limits the plan
+
+
+def stash_grid():
+    """(columns, rows) of the character's stash from the selected game's tables; 1.14d: 6 x 8."""
+    try:
+        import mxl_profile
+        g = (mxl_profile.active() or {}).get('grids') or mxl_profile.grid_sizes(_data_folder() or '')
+        return g['stash']
+    except Exception:
+        return 6, 8
+
+
 WEAPON_REQ = {'crs ': (43, 27)}      # str / dex requirement of the weapon base (weapons.txt)
 # size tricks of the reference clones (docs/review/mock-pi-data/editor-tricks.txt): socketed jewels are NORMAL
 # quality (q2: no 3-bit sub-quality; clone-09, clone-32, Cold, clone-23, clone-52, Prototype) and every
@@ -1995,11 +2007,15 @@ def options(preset='mock_high', **over):
     o.setdefault('exact', False)
     o.setdefault('dex_bug', False)
     o.setdefault('ith_weapon', False)
+    # user: no Prayer aura on a Funky (its mana drain can kill it) - unless a Prayer level or sources are typed by hand
+    o['no_prayer'] = o.get('role') == 'funky' and not any(int(over.get(k) or 0) > 0 for k in ('prayer', 'prayer_sources'))
     o['ith_charms'] = max(0, min(ITH_STASH_MAX, int(o.get('ith_charms') or 0)))
     o['ith_inv'] = max(0, min(CHARM_COUNT, int(o.get('ith_inv') or 0)))
-    if o['ith_inv'] + o['ith_charms'] > ITH_STASH_MAX:
-        raise PlanError(f"Stash is full: {o['ith_inv']} regular swap charms and {o['ith_charms']} Ith charms "
-                        f"need more than {ITH_STASH_MAX} cells", key='ith_charms', limit=ITH_STASH_MAX - o['ith_inv'])
+    cols, rows = stash_grid()
+    if o['ith_inv'] + o['ith_charms'] > cols * rows:
+        raise PlanError(f"Stash is full: {o['ith_inv']} regular charms are already there, so at most "
+                        f"{max(0, cols * rows - o['ith_inv'])} extra Ith charms fit ({cols} x {rows} cells)",
+                        key='ith_charms', limit=max(0, cols * rows - o['ith_inv']))
     if o['ith_weapon']:
         o['weapon'] = True
     o.setdefault('weapon', False)
@@ -2104,7 +2120,7 @@ def _aura_roles(o, jewels, counts, reserve=0):
         n = int(count or 0)
         if not o['switch']:
             raise PlanError('Enable the weapon switch to change its auras', key=key if count is not None else role + '_level_b')
-        if aid == PRAYER and o['role'] == 'funky':
+        if aid == PRAYER and o['no_prayer']:
             raise PlanError('Funky builds cannot use a Prayer aura', key=key if count is not None else role + '_level_b')
         if not 0 <= n <= min(counts[role], len(shield)):
             raise PlanError(f'{AURA_NAMES[aid]} needs 0–{min(counts[role], len(shield))} shield sources', key=key,
@@ -2254,7 +2270,8 @@ def _plan(preset='mock_high', name='Mock', **over):
                 raise PlanError(f'{key} {m}: at TK30 skip the first negative band (the rolling zero 1048576 is '
                                 'a protective barrier): use 2097153-3145727', key=key)
     _defaults = (("shield", SHIELD_DEFAULT), ("weapon_base", WEAPON_DEFAULT), ("armor_base", ARMOR_DEFAULT),
-                 ("ignore_fs", False), ("ignore_fs", True))     # never part of the save
+                 ("ignore_fs", False), ("ignore_fs", True),
+                 ("no_prayer", False), ("no_prayer", True))     # never part of the save
     rng = random.Random(f'{name}/{preset}/{sorted((k, str(v)) for k, v in o.items() if (k, v) not in _defaults)}')
     units = []
     gear = list(GEAR) + ([weapon_gear(o['weapon_base'])] if o['weapon'] else [])
@@ -2272,7 +2289,7 @@ def _plan(preset='mock_high', name='Mock', **over):
                 k = PUnit('jewel', f'{role}/{j}', 2, 'cover', parent=g, side=g.side)
                 k.ith = g.ith
                 units.append(k)
-    if o.get('role') == 'funky':        # a Funky's mana drain from a Prayer aura can kill it: no aura sources
+    if o['no_prayer']:                  # a Funky's mana drain from a Prayer aura can kill it: no aura sources
         o['prayer_sources'] = 0
     want = CHARM_COUNT if o['prayer_sources'] is None else max(0, int(o['prayer_sources']))
     nps = min(CHARM_COUNT, want)
@@ -2290,7 +2307,7 @@ def _plan(preset='mock_high', name='Mock', **over):
     for u in units:
         if u.ith:
             u.role = 'ith'
-    units += charms[:n_norm] + ith_charms + stash_ith + charms[n_norm:]
+    units += charms[:n_norm] + ith_charms + charms[n_norm:] + stash_ith       # the stash: regular charms first
     ith_units = [u for u in units if u.ith]
     U = {u.name: u for u in units}
     lists = [s for u in units if not u.ith for s in u.slots]
@@ -2414,7 +2431,7 @@ def _plan(preset='mock_high', name='Mock', **over):
         U['boots'].role = 'thorns'
     if o['barbs']:
         U['belt'].role = 'barbs'
-    if o.get('role') != 'funky':        # Ith items vanish: no levels, one Prayer line each keeps their source
+    if not o['no_prayer']:        # Ith items vanish: no levels, one Prayer line each keeps their source
         for u in ith_units:
             u.slots[0].add(151, AURA_LINE_MAX, PRAYER)
     by_role = lambda *roles: [s for s in lists if s.unit.role in roles]
@@ -2509,7 +2526,7 @@ def _plan(preset='mock_high', name='Mock', **over):
     prayer_slots = [s for s in lists if s.unit in prayer_units and s not in seeds and s.ok(151, PRAYER)]
     prayer_slots = seeds + prayer_slots
     pr_lv = 0
-    if o.get('role') != 'funky':
+    if not o['no_prayer']:
         pr_lv = AURA_LINE_MAX * len(prayer_slots) if o['prayer'] is None else int(o['prayer'])
         if not len(seeds) <= pr_lv <= AURA_LINE_MAX * len(prayer_slots):
             raise PlanError(f'Prayer {pr_lv}: {len(seeds)} sources need {len(seeds)}-'
@@ -2556,7 +2573,7 @@ def _plan(preset='mock_high', name='Mock', **over):
         raise PlanError('smite target cannot be reached', key='damage')
     sh = U['shield']
     sh.slots[0].add(97, 63, SMITE)
-    if o.get('role') != 'funky':
+    if not o['no_prayer']:
         sh.slots[1].add(97, 63, PRAYER)
     for i, v in enumerate(split(o['bo'], 63)):              # non-class BO (cast before the duel)
         sh.slots[2 + 3 * i].add(97, v, BATTLE_ORDERS)
@@ -3043,11 +3060,12 @@ def _item_records(P):
                             subquality=1, runeword_id=0xFFFF, realm_bit=0, lists=[k.slots[0].lines],
                             rw_list=k.slots[1].lines))
         out.append(grp)
+    cols = stash_grid()[0]
     for i, u in enumerate(x for x in units if x.kind == 'charm'):
-        j = i - CHARM_COUNT if u.stash else i
+        j, w = (i - CHARM_COUNT, cols) if u.stash else (i, 10)
         out.append([dict(flags=FLAG_IDENTIFIED | FLAG_ALWAYS | (FLAG_RUNEWORD if u.ith else 0), version=ITEM_VERSION,
                          location=0, equipped=0, runeword_id=0xFFFF, rw_list=[] if u.ith else None,
-                         x=j % 10, y=j // 10, panel=5 if u.stash else 1, code='cm1 ', socketed_count=0, id=rng.getrandbits(32),
+                         x=j % w, y=j // w, panel=5 if u.stash else 1, code='cm1 ', socketed_count=0, id=rng.getrandbits(32),
                          ilvl=90, quality=CHARM_QUALITY, image=None, auto_affix=None, subquality=1, realm_bit=0,
                          lists=[u.slots[0].lines])])
     return out
@@ -3447,7 +3465,7 @@ FIELDS = (
     ('Auras', (('prayer', 'Prayer level', 'int', (0, UNCAPPED)),
                ('prayer_sources', 'Prayer sources', 'int', (0, PRAYER_SOURCE_MAX)),
                ('ith_inv', 'Ith charms (inventory)', 'int', (0, CHARM_COUNT)),
-               ('ith_charms', 'Ith charms (stash, move in by hand)', 'int', (0, ITH_STASH_MAX)),
+               ('ith_charms', 'Extra Ith charms (stash)', 'int', (0, ITH_STASH_MAX)),
                ('oak', 'Oak Sage level', 'int', (0, UNCAPPED)),
                ('thorns', 'Thorns level', 'int', (0, UNCAPPED)),
                ('thorns_target', 'Thorns damage per source', 'int', (0, ROLL)),
@@ -3524,7 +3542,7 @@ HINTS = dict(tk='hard TK points 0-99 (default 31; 31: band 524288, 30: funky 104
              life='max life after BO, under 8388607', oak='Oak Sage total level (life %), one source per gear item',
              prayer='total Prayer level (31 per list = 5518); its drain (1 + 0.1875 (L - 1) per source per 2 s) '
                     'must stay under the mana regen', prayer_sources=f'Prayer sources 0-{PRAYER_SOURCE_MAX}: the charms first, then gear items and jewels',
-             ith_inv='Each inventory Ith charm sends a regular charm to the stash. Swap it back in to apply its stats.',
+             ith_inv='Each inventory Ith charm sends a regular charm to the stash. Swap it back in to apply its stats. 40 = all 40 regular charms are in the stash; the extra Ith charms box can stay 0.',
              thorns='Thorns total level (one source); solved first: the most the lists take whose return stays '
                     'safe with ES up and gone', barbs='Barbs total level (one source); 0 unless Thorns alone is '
                     'not safe',

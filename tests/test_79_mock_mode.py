@@ -758,6 +758,22 @@ def weapon_and_armor_bases_come_from_the_game_tables():
 
 
 @T.test
+def typed_prayer_counts_on_a_funky_preset():
+    E = engine()
+    M = E.M
+    auras = lambda u: {p for s in u.slots for sid, p, _v in s.lines if sid == 151}
+    kw = dict(tk=30, mana=3145727, ith_weapon=True, ith_inv=40, ignore_fs=True)
+    P = M.generate('funky24', 'Fp', prayer=5518, prayer_sources=40, **kw)[1]
+    charms = [u for u in P['units'] if u.kind == 'charm' and not u.ith]
+    ith = [u for u in P['units'] if u.kind == 'charm' and u.ith]
+    T.eq((len(charms), all(u.stash for u in charms), {tuple(auras(u)) for u in charms}), (40, True, {(M.PRAYER,)}),
+         'the 40 regular charms wait in the stash with Prayer, no Oak Sage')
+    T.eq((len(ith), {tuple(auras(u)) for u in ith}), (40, {(M.PRAYER,)}), 'every Ith charm is a Prayer source')
+    P = M.generate('funky24', 'Fq', **kw)[1]
+    T.check(not any(M.PRAYER in auras(u) for u in P['units']), 'nothing typed: a Funky has no Prayer aura')
+
+
+@T.test
 def fields_max_out_at_what_the_stat_lists_hold():
     E = engine()
     M = E.M
@@ -1669,14 +1685,15 @@ def full_ith_inventory_keeps_regular_swap_charms():
     regular = {u.name: u.slots[0].lines for u in baseline['units'] if u.kind == 'charm'}
     for count in (39, 40):
         raw, plan = M.generate('mock_high', f'Swap{chr(65 + count - 39)}',
-                               ith_inv=count, ith_charms=12, **settings)
+                               ith_inv=count, ith_charms=8, **settings)
         T.eq(len(plan['lists']), len(baseline['lists']), 'all regular lists contribute to the plan')
         T.eq({u.name: u.slots[0].lines for u in plan['units'] if u.kind == 'charm' and not u.ith},
              regular, 'the plan preserves every regular stat list')
         ch = E.MC.Character(M.write_new(raw, _gen_dir(), plan['name']), E.data)
         charms = [e.it for e in ch.items if e.it.get('code') == 'cm1 ']
         stash = [it for it in charms if it['panel'] == 5]
-        T.eq(len({(it['x'], it['y']) for it in stash}), count + 12, 'both kinds fit without stash overlap')
+        T.eq(len({(it['x'], it['y']) for it in stash}), count + 8, 'both kinds fit without stash overlap')
+        T.check(all(0 <= it['x'] < 6 and 0 <= it['y'] < 8 for it in stash), 'inside the 6 x 8 stash of 1.14d')
         inventory = [it for it in charms if it['panel'] == 1]
         T.eq(len(inventory), M.CHARM_COUNT, 'the inventory stays full')
         T.eq(sum(M._is_ith(it) for it in inventory), count, 'requested Ith charms in inventory')
@@ -1695,18 +1712,22 @@ def full_ith_inventory_keeps_regular_swap_charms():
              'swapping all regular charms back restores the target stats')
         T.eq(M.profile_missing(swapped, 'mock', 'A'), M.profile_missing(baseline_model, 'mock', 'A'),
              'the clone profile reflects the manual swap')
-    full = M.plan('mock_high', 'SwapFull', ith_inv=40, ith_charms=60)
+    full = M.plan('mock_high', 'SwapFull', ith_inv=40, ith_charms=8)
     stash = [item for (item, *_) in M._item_records(full) if item['panel'] == 5]
-    T.eq(len(stash), M.ITH_STASH_MAX, 'the placement plan fills all 100 stash cells')
-    T.eq({(it['x'], it['y']) for it in stash}, {(x, y) for y in range(10) for x in range(10)},
+    T.eq((M.stash_grid(), len(stash)), ((6, 8), 48), 'the placement plan fills all 48 stash cells')
+    T.eq({(it['x'], it['y']) for it in stash}, {(x, y) for y in range(8) for x in range(6)},
          'both kinds fit in the full stash grid')
+    T.eq([bool(it['flags'] & M.FLAG_RUNEWORD) for it in stash],
+         [False] * 40 + [True] * 8, 'the regular charms come first')
+    vals, notes = M.fit('mock_high', {'ith_inv': '40', 'ith_charms': '40', 'ignore_fs': True}, M.prefill('mock_high'))
+    T.eq((vals['ith_inv'], vals['ith_charms'], list(notes)), ('40', '8', ['ith_charms']), '40 + 40: only 8 extra Ith charms fit')
     try:
-        M.plan('mock_high', 'SwapFull', ith_inv=40, ith_charms=61)
+        M.plan('mock_high', 'SwapFull', ith_inv=40, ith_charms=9)
     except M.PlanError as e:
         T.eq(e.key, 'ith_charms', 'the overflow points at the stash field')
         T.check('Stash is full' in str(e), 'the overflow explains the limit')
     else:
-        T.check(False, 'the stash cannot hold 101 charms')
+        T.check(False, 'the stash cannot hold 49 charms')
 
 
 @T.test
