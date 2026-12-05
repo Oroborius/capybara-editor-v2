@@ -722,7 +722,8 @@ def weapon_and_armor_bases_come_from_the_game_tables():
 
     weapons, armors = M.gear_bases('weapon', 3), M.gear_bases('armor', 3)
     T.check('crs ' in weapons and 'gth ' in armors and len(weapons) > 20 and len(armors) > 20, 'table lists')
-    T.check(not {'bow ', '2hs ', 'tkf ', 'jav ', 'cbw '} & set(weapons), 'two-handed and ranged bases are not offered')
+    T.check(not {'sbw ', '2hs ', 'cbw ', 'gps ', 'opl '} & set(weapons),
+            'two-handed bases, bows and throwing potions are not offered')
     T.check(not any(c in armors for c in ('ghm ', 'tow ', 'hgl ')), 'only body armor')
     T.check(weapons != M.gear_bases('weapon', 1) or len(M.gear_bases('weapon', 1)) < len(M.gear_bases('weapon', 6)) + 99,
             'the class filter applies')
@@ -754,6 +755,35 @@ def weapon_and_armor_bases_come_from_the_game_tables():
     default_a = M.generate('mock_high', 'BaseSame')[0]
     T.eq(default_a, M.generate('mock_high', 'BaseSame', weapon_base='crs ', armor_base='gth ')[0],
          'the default picks leave the save unchanged')
+
+
+@T.test
+def throwing_weapons_are_offered_with_a_full_stack():
+    E = engine()
+    M = E.M
+    pal, ama = M.gear_bases('weapon', 3), M.gear_bases('weapon', 0)
+    want = {'tkf ', 'tax ', 'bkf ', 'bal ', 'jav ', 'pil ', 'ssp ', 'glv ', 'tsp ', '9ja ', '7ja ', '7tk ', '7b8 '}
+    T.eq(want - set(pal), set(), 'throwing knives, throwing axes and javelins of every tier')
+    T.eq(({'am5 ', 'ama ', 'amf '} <= set(ama), {'am5 ', 'ama ', 'amf '} & set(pal)), (True, set()),
+         'the Amazon javelins for the Amazon only')
+    isc, base = M.isc_from_data(E.data), M.base_from_data(E.data)
+    for code in [c for c in ama if M.gear_table('weapon')[c]['stack'] is not None]:
+        T.eq(M._vanilla_base(code), base(code), f'{code}: kind and stack flag as the editor reads them')
+    T.eq({c: M.gear_table('weapon')[c]['stack'] for c in ('jav ', 'tkf ', 'tax ', '7ja ')},
+         {'jav ': 60, 'tkf ': 160, 'tax ': 130, '7ja ': 100}, 'full stacks (maxstack of weapons.txt)')
+    raw, plan = M.generate('mock_high', 'JavPick', weapon=True, dopplezon=False, weapon_base='jav ')
+    path = os.path.join(E.saves, 'JavPick.d2s')
+    with open(path, 'wb') as f:
+        f.write(raw)
+    ch = E.MC.Character(path, E.data)
+    e = next(e for e in ch.items if e.it.get('location') == 1 and e.it['equipped'] == 4)
+    recs = M.decode_blob(e.blob, isc, base)
+    T.eq((e.it['code'], recs[0]['quantity'], bool(recs[0]['flags'] & M.FLAG_SOCKETED), len(recs) - 1),
+         ('jav ', 60, False, 0), 'a full stack without sockets or jewels (the game deletes them, 1.14d)')
+    T.check(not any(sid == 194 for sid, _p, _v in recs[0]['lists'][0]), 'no socket line either')
+    sword = M.plan('mock_high', weapon=True, dopplezon=False)
+    T.eq(len(sword['lists']) - len(plan['lists']), 2 * M.JEWELS, 'a socketed sword has 14 stat lists more')
+    T.eq(b''.join(M.encode_item(r, isc, base) for r in recs), e.blob, 'byte round trip')
 
 
 @T.test

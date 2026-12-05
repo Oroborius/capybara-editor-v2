@@ -185,8 +185,8 @@ def _gear_chain(types, t, seen=()):
 
 
 def gear_table(kind, folder=None):
-    """{code: dict(cls, field, row, str, dex)} of the bases the generator can put on slot 4 ('weapon': one-handed
-    melee weapons, spawnable) or body armor ('armor': item type tors, spawnable) from the folder's tables: the
+    """{code: dict(cls, field, row, str, dex, stack)} of the bases the generator can put on slot 4 ('weapon': one-handed
+    melee and throwing weapons, spawnable; stack = the full stack of a throwing one, else None) or body armor ('armor': item type tors, spawnable) from the folder's tables: the
     class that may use it (itemtypes class along the Equiv chain; None = any), the socket field the save keeps
     (gemsockets 0x138, at most the type's MaxSock40) and the strength / dexterity requirements. {} without tables."""
     folder = folder or _data_folder()
@@ -202,7 +202,9 @@ def gear_table(kind, folder=None):
             t = struct.unpack_from('<h', r, 0x11E)[0]
             names = {codes[x] for x in _gear_chain(types, t)}
             if kind == 'weapon':
-                ok = 'weap' in names and not names & {'miss', 'thro', 'shld'} and not r[0x11C]
+                # throwing knives / axes and javelins are one-handed melee weapons too (throwing potions are not)
+                ok = 'weap' in names and not names & {'miss', 'shld'} and not r[0x11C] \
+                    and ('thro' not in names or 'mele' in names)
             else:
                 ok = 'tors' in names
             if not ok or not r[0x133]:
@@ -211,6 +213,7 @@ def gear_table(kind, folder=None):
             code = r[128:132].decode('latin1')
             out.setdefault(code, dict(cls=cls, row=i, str=struct.unpack_from('<H', r, 0x10A)[0],
                                       dex=struct.unpack_from('<H', r, 0x10C)[0],
+                                      stack=min(struct.unpack_from('<I', r, 0xE8)[0], 511) if r[0x132] else None,
                                       field=min(r[0x138], types[t][0x1C] if 0 <= t < len(types) else r[0x138])))
     except (OSError, ValueError, ZeroDivisionError, IndexError, struct.error):
         out = {}
@@ -375,7 +378,7 @@ def _vanilla_base(code):
     if code not in _KIND and (is_shield(code) or code in gear_table('armor')):
         return 'armor', False
     if code not in _KIND and code in gear_table('weapon'):
-        return 'weapons', False
+        return 'weapons', gear_table('weapon')[code]['stack'] is not None
     return _KIND[code], False
 
 
@@ -1732,6 +1735,15 @@ GEAR = (('helm', 1, 'ghm ', 36, True), ('armor', 3, 'gth ', 37, True), ('shield'
         ('amulet', 2, 'amu ', 35, True), ('ring1', 6, 'rin ', 38, True), ('ring2', 7, 'rin ', 39, True),
         ('gloves', 10, 'hgl ', 35, False), ('boots', 9, 'hbt ', 38, False), ('belt', 8, 'hbl ', 39, False))
 WEAPON = ('weapon', 4, 'crs ', 36, True)
+
+
+def weapon_gear(code):
+    """The weapon's skeleton row. A throwing weapon (javelin, throwing knife / axe) has no jewels: the game keeps its
+    stack but drops every socketed item (checked in 1.14d, 2026-12-04: Javelin with 7 jewels saved back with 0)."""
+    g = gear_table('weapon').get(code)
+    return WEAPON[:4] + (not (g and g['stack'] is not None),)
+
+
 SOCKET_FIELD = {'ghm ': 2, 'gth ': 3, 'tow ': 3, 'crs ': 6}
 
 
@@ -2198,7 +2210,8 @@ def _plan(preset='mock_high', name='Mock', **over):
             o[mk] = r['mast']                             # shown in the mastery box
         elif not o[ak] and int(o.get(mk) or 0) > 0:       # by hand: the typed mastery %
             o['aura_mast'][aid] = int(o[mk])
-    nl_est = sum(6 + (2 * JEWELS if g[4] else 0) for g in list(GEAR) + ([WEAPON] if o['weapon'] and not o['ith_weapon'] else [])) \
+    nl_est = sum(6 + (2 * JEWELS if g[4] else 0) for g in list(GEAR)
+                 + ([weapon_gear(o['weapon_base'])] if o['weapon'] and not o['ith_weapon'] else [])) \
         + CHARM_COUNT
     for el in ('cold', 'fire', 'light'):                # the typed TOTAL resist -> the per-level sum
         o['rl_' + el] = res_lvl_for(o['res_' + el], o['res_flat'], o['level'])
@@ -2233,7 +2246,7 @@ def _plan(preset='mock_high', name='Mock', **over):
                  ("ignore_fs", False), ("ignore_fs", True))     # never part of the save
     rng = random.Random(f'{name}/{preset}/{sorted((k, str(v)) for k, v in o.items() if (k, v) not in _defaults)}')
     units = []
-    gear = list(GEAR) + ([WEAPON] if o['weapon'] else [])
+    gear = list(GEAR) + ([weapon_gear(o['weapon_base'])] if o['weapon'] else [])
     for role, body, code, sid, sock in gear:
         if role == 'shield':
             code = o['shield']                              # the form's base (Sigon's Guard on it, same lists)
@@ -2981,8 +2994,11 @@ def _item_records(P):
                    sockets=socket_field(u.code) or 0, set_mask=31,
                    lists=[([(194, None, MAX_SOCKETS - (socket_field(u.code) or 0))] if kids else []) + u.slots[0].lines],
                    set_lists=[s.lines for s in u.slots[1:6]])
-        if _vanilla_base(u.code)[0] == 'armor':
+        kind, stack = _vanilla_base(u.code)
+        if kind == 'armor':
             rec['defense_raw'] = 0              # the lowest value the field holds: -DEFENSE_SAVE_ADD defense
+        if stack:
+            rec['quantity'] = gear_table('weapon')[u.code]['stack']         # a full stack of javelins / knives / axes
         if u.ith:                       # nondescript runeword: flag set, id 0xFFFF, empty runeword list
             rec.update(runeword_id=0xFFFF, rw_list=[])
         grp = [rec]
@@ -3505,7 +3521,7 @@ HINTS = dict(tk='hard TK points 0-99 (default 31; 31: band 524288, 30: funky 104
              shield='the shield base Smite uses (its own min-max damage from the game tables); max smite sits at the '
                     'cap and the hits spread down by (max - min) x the Smite multiplier: Tower Shield 1-5 ~306 PvP, '
                     'a narrower base less. The base does not change the lists or the file size',
-             weapon_base='the one-handed weapon base (from the game tables; the class may use it) of the socketed weapon',
+             weapon_base='the one-handed weapon base (from the game tables; the class may use it). Throwing weapons (javelins, throwing knives and axes) hold no jewels: the game deletes them, so they give 6 stat lists instead of 20',
              armor_base='the body armor base (from the game tables; the class may use it); its defense is the table minimum',
              smite_max='on: the max smite exactly at the cap (min lower by the shield spread); off: within 0.1% of the cap for the fewest bits',
              ow='Open Wounds chance on hit %; the Analyzer estimates bleed damage from character level',
