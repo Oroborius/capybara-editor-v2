@@ -663,6 +663,8 @@ class MockPage:
             gnb.bind(seq, lambda _e: 'break')                       # group (tester: DR -> Auras)
         self.ov, self.pre, self.err, self.src = {}, {}, {}, {}
         self.touched, self._filling = set(), False        # the fields the user changed (the rest stay solved)
+        self.wanted = {}                  # field -> the typed value a full loadout brought down (tried again at every check)
+        self.calced = set()               # fields Calc filled in (not typed): Oak Sage follows a life typed later
         self.field_tab, self.dyn_choice = {}, {}
         bg = _bg(left)
         for gi, (group, fields) in enumerate(M.FIELDS):
@@ -842,6 +844,8 @@ class MockPage:
         keys = [k for k in fields if k in self.ov]
         self._fill({k: (fields[k] if type(fields[k]) is bool else str(fields[k])) for k in keys}, keys, why='character')
         self.touched.update(keys)
+        self.wanted.clear()
+        self.calced.clear()
         self.check()
 
     def delete_preset(self):
@@ -885,6 +889,7 @@ class MockPage:
     def _apply_snapshot(self, snap):
         self._fill(snap['ov'], self.ov.keys() & snap['ov'].keys(), why='reset')
         self.touched = self.ov.keys() & set(snap['touched'])
+        self.wanted, self.calced = {}, set()
         self.name.set(snap['name'])
         self.read_only.set(snap['read_only'])
 
@@ -901,6 +906,8 @@ class MockPage:
     def _touch(self, k):
         if not self._filling:
             self.touched.add(k)
+            self.wanted.pop(k, None)
+            self.calced.discard(k)
             self._live(700)                                 # a short debounce, then the solved fields follow
         if k == 'cls' and self.dyn_choice:                  # the shields that class may use
             c = self.ov['cls'].get()
@@ -931,8 +938,11 @@ class MockPage:
         except M.PlanError as e:
             self._show_errors({getattr(e, 'key', None) or '': str(e)})
             return
+        self.calced |= {k for k in vals if k in self.ov and (k not in self.touched or str(vals[k]) != str(self.form()[k]))}
         self._fill(vals, [k for k in vals if k in self.ov], why=f'calc {group or "all"}')
         self.touched.update(k for k in vals if k in self.ov)
+        for k in vals:
+            self.wanted.pop(k, None)
         self.check()
 
     def _live(self, ms):
@@ -986,6 +996,8 @@ class MockPage:
             self._show_errors({'': str(e)})
             return
         self.touched.clear()
+        self.wanted.clear()
+        self.calced.clear()
         self._fill(self.pre, self.ov, why='reset')
         personal = self.personal.get(self.preset.get())
         if personal is not None:
@@ -1005,7 +1017,7 @@ class MockPage:
     def _show_errors(self, errs, switch=True):
         for k, e in self.err.items():
             try:
-                e.configure(text=errs.get(k, ''))
+                e.configure(text=errs.get(k, ''), foreground=COLORS[M.BAD])
             except tk.TclError:                        # the page is being taken down (Mock Mode off)
                 return
         if errs:
@@ -1018,16 +1030,35 @@ class MockPage:
             lab = next((f[1] for _, fs in M.FIELDS for f in fs if f[0] == k), '')
             self.status.configure(text=(f'{lab}: ' if lab else '') + errs[k], foreground=COLORS[M.BAD])
 
+    def _fit(self):
+        """Typed totals over what the stat lists hold drop to the highest value that fits (M.fit); a value brought
+        down earlier is tried again first, so it comes back when lists are free. {field: message}."""
+        form = self.form()
+        typed = dict(form, **{k: v for k, v in self.wanted.items() if k in form})
+        vals, notes = M.fit(self.key(), typed, self.pre)
+        if 'life' in notes and 'oak' in self.calced & self.touched:     # Calc's Oak Sage, not a typed one: solve it again
+            self.touched.discard('oak')
+            self.calced.discard('oak')
+            typed.pop('oak')
+            vals, notes = M.fit(self.key(), typed, self.pre)
+        self.wanted = {k: typed[k] for k in notes}
+        self._fill(vals, [k for k in vals if str(vals[k]) != str(form.get(k))], why='at most')
+        return notes
+
     def check(self, switch=True):
         """The plan of the fields as they are: problems next to their fields, the summary on the right (not
         recomputed on every key stroke). switch: the first problem's group comes to the front (not while typing:
         the re-check after a pause stays on the page you are on)."""
+        notes = self._fit()
         sig = self._check_sig()
         over, raw, P, errs = _validate(self.key(), self.form(), self.pre)
         self._sig = sig
         _mlog(f'mock check ({self.key()}): edited {sorted(self.form().items())}'
               + (f'; problems {dict(list(errs.items())[:4])}' if errs else ''))
         self._show_errors(errs, switch)
+        for k, msg in notes.items():
+            if k in self.err and not self.err[k].cget('text'):
+                self.err[k].configure(text=msg, foreground=COLORS[M.WARN])
         self.defense_targets = M.defense_targets(P) if P is not None else None
         if errs:
             return None

@@ -1792,11 +1792,13 @@ AURA_LINE_MAX = 31
 
 
 class PlanError(Exception):
-    """A target the plan cannot reach; key: the form field it belongs to (None: the whole form)."""
+    """A target the plan cannot reach; key: the form field it belongs to (None: the whole form); limit: the highest
+    value of that field the free stat lists hold (None: not known), see fit()."""
 
-    def __init__(self, msg='', key=None):
+    def __init__(self, msg='', key=None, limit=None):
         super().__init__(msg)
         self.key = key
+        self.limit = limit
 
 
 class Slot:
@@ -1997,7 +1999,7 @@ def options(preset='mock_high', **over):
     o['ith_inv'] = max(0, min(CHARM_COUNT, int(o.get('ith_inv') or 0)))
     if o['ith_inv'] + o['ith_charms'] > ITH_STASH_MAX:
         raise PlanError(f"Stash is full: {o['ith_inv']} regular swap charms and {o['ith_charms']} Ith charms "
-                        f"need more than {ITH_STASH_MAX} cells", key='ith_charms')
+                        f"need more than {ITH_STASH_MAX} cells", key='ith_charms', limit=ITH_STASH_MAX - o['ith_inv'])
     if o['ith_weapon']:
         o['weapon'] = True
     o.setdefault('weapon', False)
@@ -2072,6 +2074,12 @@ def _damage_from_slider(s, target):
 # FRW, FHR, target defense mostly there); the user: "some stats do not function on set or runeword lists"
 MAGIC_ONLY = {93, 96, 99, 105, 67, 68, 109, 116, 135, 136, 141, 35, 36, 142, 143, 144, 145, 146, 147, 148, 149, 338,
               339, 340, 153, 115, 238, 39, 41, 43, 45}
+# the form field of a stat total (its highest value comes from the free lists)
+STAT_FIELD = {93: 'ias', 96: 'frw', 99: 'fhr', 105: 'fcr', 68: 'nv_ias', 67: 'nv_frw', 109: 'curse_res', 116: 'target_def',
+              338: 'dodge', 339: 'dodge', 340: 'dodge', 135: 'ow', 36: 'dr_pct', 35: 'mdr', 142: 'abs_pct', 144: 'abs_pct',
+              148: 'abs_pct', 143: 'abs_flat', 145: 'abs_flat', 149: 'abs_flat', 238: 'thorns_lvl', 114: 'dtm',
+              331: 'hf_mast_pct', 330: 'hsk_mast_pct', 329: 'hfire_mast_pct', 335: 'pierce', 333: 'pierce_fire',
+              334: 'pierce_light', 39: 'res_flat', 41: 'res_flat', 43: 'res_flat', 45: 'res_flat'}
 _AURA_KEY = {OAK: 'oak', BARBS: 'barbs', MEDITATION: 'med', HOLY_FREEZE: 'hf_level', HOLY_SHOCK: 'hsk_level',
             THORNS: 'thorns', HOLY_FIRE: 'hfire_level'}
 
@@ -2099,7 +2107,8 @@ def _aura_roles(o, jewels, counts, reserve=0):
         if aid == PRAYER and o['role'] == 'funky':
             raise PlanError('Funky builds cannot use a Prayer aura', key=key if count is not None else role + '_level_b')
         if not 0 <= n <= min(counts[role], len(shield)):
-            raise PlanError(f'{AURA_NAMES[aid]} needs 0–{min(counts[role], len(shield))} shield sources', key=key)
+            raise PlanError(f'{AURA_NAMES[aid]} needs 0–{min(counts[role], len(shield))} shield sources', key=key,
+                            limit=min(counts[role], len(shield)))
         for u in shield[:n]:
             u.role = role
         del shield[:n]
@@ -2116,7 +2125,8 @@ def _aura_roles(o, jewels, counts, reserve=0):
         n = counts[role] - shield_count
         if n > len(pool):
             where = 'shared' if aid in custom else 'gear'
-            raise PlanError(f'{AURA_NAMES[aid]} needs {n} {where} jewels, {len(pool)} available', key=role + '_sources')
+            raise PlanError(f'{AURA_NAMES[aid]} needs {n} {where} jewels, {len(pool)} available', key=role + '_sources',
+                            limit=shield_count + len(pool))
         for u in pool[:n]:
             u.role = role
     return custom
@@ -2142,7 +2152,8 @@ def _place_aura(aid, total, seeds, pool, level_b=0):
             return
     n = max(len(seeds), -(-total // AURA_LINE_MAX))
     if len(targets) < n:
-        raise PlanError(f'{AURA_NAMES[aid]}: {total} levels need {n} lists, {len(targets)} free', key=key)
+        raise PlanError(f'{AURA_NAMES[aid]}: {total} levels need {n} lists, {len(targets)} free', key=key,
+                        limit=AURA_LINE_MAX * len(targets))
     for s, v in zip(targets, spread(total, n)):
         s.add(151, v, aid)
 
@@ -2328,7 +2339,8 @@ def _plan(preset='mock_high', name='Mock', **over):
         rg = dict(rg, med=med, pct=pct, total=warmth_pct(warmth) + (meditation_pct(med) if med else 0) + pct)
         if rg['total'] > rg['cap']:
             raise PlanError(f"regen {rg['total']}% is over the roll-over cap {rg['cap']}% (mana would wrap to 0)",
-                            key='med' if o['med'] is not None else 'regen')
+                            key='med' if o['med'] is not None else 'regen',
+                            limit=max(0, int(o['med']) + (int(rg['cap']) - int(rg['total'])) // 25) if o['med'] is not None else None)
     shield = U['shield']
     switch_mana = regen_b = None
     shared_med = rg['med']
@@ -2368,7 +2380,7 @@ def _plan(preset='mock_high', name='Mock', **over):
         free_src.sort(key=lambda u: u.kind != 'jewel')   # jewels first: they have the fewest lists
         if extra_src > len(free_src):
             raise PlanError(f'Prayer sources {want}: the layout holds {nps + len(free_src)} (the charms plus '
-                            f'{len(free_src)} free gear items and jewels)', key='prayer_sources')
+                            f'{len(free_src)} free gear items and jewels)', key='prayer_sources', limit=nps + len(free_src))
         for u in free_src[:extra_src]:
             u.role = 'prayer'
     # ---- Thorns first, Barbs only if still needed (user): against the flat DR the plan writes (one line per list)
@@ -2383,7 +2395,8 @@ def _plan(preset='mock_high', name='Mock', **over):
     set_bonus = plan_set_bonus()
     dr_total = n_all * dr_per if o['dr_total'] is None else int(o['dr_total'])
     if not 0 <= dr_total <= n_all * line_max(34):
-        raise PlanError(f'DR total {dr_total}: at most {n_all * line_max(34)} fits on the active lists', key='dr_total')
+        raise PlanError(f'DR total {dr_total}: at most {n_all * line_max(34)} fits on the active lists', key='dr_total',
+                        limit=n_all * line_max(34))
     dr_est = dr_total
     if o['thorns_target']:
         result = solve_aura_dmg(THORNS, o['thorns_target'], th_cap // AURA_LINE_MAX,
@@ -2414,7 +2427,7 @@ def _plan(preset='mock_high', name='Mock', **over):
         if int(o['oak']) == 0:                 # 0 = no Oak Sage source at all
             oak_lo = oak_hi = 0
         elif not oak_lo <= int(o['oak']) <= oak_hi:
-            raise PlanError(f"Oak Sage {o['oak']}: 0 or {oak_lo}-{oak_hi} on {len(cover_units)} sources", key='oak')
+            raise PlanError(f"Oak Sage {o['oak']}: 0 or {oak_lo}-{oak_hi} on {len(cover_units)} sources", key='oak', limit=oak_hi)
         else:
             oak_lo = oak_hi = int(o['oak'])
     else:
@@ -2443,6 +2456,10 @@ def _plan(preset='mock_high', name='Mock', **over):
     if life is not None:
         life['base_raw'] = life_base
     if life is None:
+        top = min(ROLL - 1, pct_fp(life_base + 256 * 479 * nl, oak_pct(oak_hi) + o['bo_pct']) // 256)
+        if o['life'] > top:
+            raise PlanError(f"at most {top}" + (f" with Oak Sage {o['oak']}" if o['oak'] is not None else '')
+                            + f' ({nl} stat lists)', key='life', limit=top)
         raise PlanError(f"life {o['life']} cannot be reached", key='life')
     for s, v in zip(pref, split(life['flat'], 479)):
         s.add(7, v)
@@ -2496,7 +2513,7 @@ def _plan(preset='mock_high', name='Mock', **over):
         pr_lv = AURA_LINE_MAX * len(prayer_slots) if o['prayer'] is None else int(o['prayer'])
         if not len(seeds) <= pr_lv <= AURA_LINE_MAX * len(prayer_slots):
             raise PlanError(f'Prayer {pr_lv}: {len(seeds)} sources need {len(seeds)}-'
-                            f'{AURA_LINE_MAX * len(prayer_slots)} levels', key='prayer')
+                            f'{AURA_LINE_MAX * len(prayer_slots)} levels', key='prayer', limit=AURA_LINE_MAX * len(prayer_slots))
         _place_aura(PRAYER, pr_lv, seeds, prayer_slots[len(seeds):], aura_switch.get(PRAYER, (0, 0))[1])
     ith_sources = [u for u in ith_units if u.slots[0].lines and not u.stash]
     expect_src[PRAYER] = sum(not s.unit.stash for s in seeds) + len(ith_sources)
@@ -2567,6 +2584,16 @@ def _plan(preset='mock_high', name='Mock', **over):
             c[0].add(sid, v, param)
             avail.remove(c[0])
 
+    def room(sid):
+        """The lists that can still take one line of that stat (put()'s choice)."""
+        return sum(sid not in MAGIC_ONLY or x.unit.kind == 'charm' or x.unit.kind == 'gear' and x.idx == 0 for x in free(sid))
+
+    def capped(sid, total, key, shift=0):
+        """A total the free lists cannot hold is refused with the field's highest value (one line of a stat per list)."""
+        n, m = room(sid), line_max(sid)
+        if total > n * m:
+            raise PlanError(f'at most {n * m + shift} ({m} on each of the {n} stat lists with room)', key=key, limit=n * m + shift)
+
     def signed(total, sid):
         """total over lines within the stat's save range (negative values down to -save add)."""
         if total >= 0:
@@ -2599,12 +2626,15 @@ def _plan(preset='mock_high', name='Mock', **over):
     fixed += [(sid, 1) for sid, on in ((115, o['itd']), (153, o['cbf'])) if on]
     for sid, total in fixed:
         if int(total):
+            if sid in STAT_FIELD:
+                capped(sid, int(total), STAT_FIELD[sid], set_bonus.get(sid, 0) if STAT_FIELD[sid] == 'res_flat' else 0)
             put(sid, signed(int(total), sid))
     if dr_total:
         vals = [dr_per] * n_all if o['dr_total'] is None else split(dr_total, line_max(34))
         slots = [s for s in pref if s.ok(34)]
         if len(vals) > len(slots):
-            raise PlanError(f'DR total {dr_total} needs {len(vals)} lists, {len(slots)} free', key='dr_total')
+            raise PlanError(f'DR total {dr_total} needs {len(vals)} lists, {len(slots)} free', key='dr_total',
+                            limit=line_max(34) * len(slots))
         for s, v in zip(slots, vals):
             s.add(34, v)
     # ---- NV states on one charm: Dopplezon (with the Delirium reset it steadies and speeds the attack), Just Hit
@@ -2616,6 +2646,10 @@ def _plan(preset='mock_high', name='Mock', **over):
     # ---- resist by level per element (sum of the 230 / 231 / 232 values; x clvl / 8 in game)
     for sid, key in ((230, 'rl_cold'), (231, 'rl_fire'), (232, 'rl_light')):
         if int(o[key]) > 0:
+            n = room(sid)
+            if int(o[key]) > 63 * n:
+                top = int(o['res_flat']) + HELL_RES + 63 * n * int(o['level']) // 8
+                raise PlanError(f'at most {top} ({n} stat lists with room)', key=key.replace('rl_', 'res_'), limit=top)
             put(sid, split(int(o[key]), 63), gear_first=False)
     if o['weapon'] and o['dopplezon'] and not o['ith_weapon']:
         # Dopplezon morph: a weapon the character can wield blocks Smite; only a dex-bug weapon whose requirements
@@ -2683,7 +2717,7 @@ def _switch_auras(P, copies):
                          (line for slot in (u.slots if u.kind == 'jewel' else u.slots[:1]) for line in slot.lines))]
         capacity = AURA_LINE_MAX * len(slots)
         if not base <= level <= base + capacity:
-            raise PlanError(f'Weapon set II level must be {base}–{base + capacity} with this loadout', key=key)
+            raise PlanError(f'Weapon set II level must be {base}–{base + capacity} with this loadout', key=key, limit=base + capacity)
         for s, value in zip(slots, split(level - base, AURA_LINE_MAX)):
             s.add(151, value, aid)
 
@@ -3689,7 +3723,8 @@ def edited(fields, pre):
             continue
         ex = FIELD_EXTRA[k]
         if FIELD_KIND[k] == 'int' and (n < ex[0] or (ex[1] != UNCAPPED and n > ex[1])):
-            raise PlanError(f'{n} outside {ex[0]}-{ex[1]}' if ex[1] != UNCAPPED else f'{n} is below {ex[0]}', key=k)
+            raise PlanError(f'{n} outside {ex[0]}-{ex[1]}' if ex[1] != UNCAPPED else f'{n} is below {ex[0]}', key=k,
+                            limit=ex[1] if n > ex[1] else None)
         if k == 'cls':
             n = CLASSES.index(n) if n in CLASSES else 1
         elif k in ('shield', 'weapon_base', 'armor_base'):
@@ -3745,6 +3780,27 @@ def size_message(values):
     top = ', '.join(f'{k} ~{b}' for k, b in sorted(cost.items(), key=lambda x: -x[1])[:3])
     return (f'settings need ~{tot} bytes of stat lines: over the 8 KB save limit '
             f'({FILE_LIMIT - 1} bytes); most lines: {top}')
+
+
+def fit(preset, fields, pre):
+    """(fields, {key: message}): the typed totals that are over what the stat lists hold (one line of a stat per list)
+    brought down to the highest value that fits; the rest stays as typed."""
+    fields, notes = dict(fields), {}
+    for _ in range(40):
+        try:
+            P = plan(preset, 'Mock', **edited(fields, pre))
+        except PlanError as e:
+            k, top = e.key, e.limit
+            if top is None or k not in fields or FIELD_KIND.get(k) != 'int' or not _parse(k, fields[k]) > top:
+                break
+            fields[k], notes[k] = str(top), str(e)
+            continue
+        for name, a in P['o']['absorb'].items():            # a typed absorb is filled as far as the lists go
+            k, top = 'abs_' + name, int(a['total'])
+            if k in fields and (_parse(k, fields[k]) or 0) > top + 8:
+                fields[k], notes[k] = str(top), f"at most {top} ({len(P['lists'])} stat lists)"
+        break
+    return fields, notes
 
 
 def validate(preset, fields, pre):

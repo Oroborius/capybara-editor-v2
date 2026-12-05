@@ -758,6 +758,28 @@ def weapon_and_armor_bases_come_from_the_game_tables():
 
 
 @T.test
+def fields_max_out_at_what_the_stat_lists_hold():
+    E = engine()
+    M = E.M
+    pre = M.prefill('mock_high')
+    cap = dict(pierce=178 * 255, pierce_fire=178 * 255, thorns_lvl=49 * 31, oak=3472, dr_total=178 * 63, level=127, tk=99)
+    for k, top in cap.items():
+        vals, notes = M.fit('mock_high', {k: '999999999', 'ignore_fs': True}, pre)
+        T.eq((vals[k], list(notes)), (str(top), [k]), f'{k}: the maximum and its reason')
+        T.eq(M.validate('mock_high', vals, pre)[3], {}, f'{k} {top} fits')
+        if k in ('pierce', 'thorns_lvl', 'dr_total'):
+            T.check(list(M.validate('mock_high', {k: str(top + 1), 'ignore_fs': True}, pre)[3]) == [k], f'{k} {top + 1} does not')
+    for k in M.FIELD_KEYS:
+        if M.FIELD_EXTRA[k] and M.FIELD_KIND[k] == 'int' and M.FIELD_EXTRA[k][1] == M.UNCAPPED and not k.endswith('_b'):
+            vals, _notes = M.fit('mock_high', {k: '999999999', 'ignore_fs': True}, pre)
+            T.check(int(vals[k]) < 999999999, f'{k} has a maximum')
+            T.eq(M.validate('mock_high', vals, pre)[3], {}, f'{k} {vals[k]} fits')
+    vals, notes = M.fit('mock_high', {'life': '8000000', 'oak': '1457'}, pre)
+    T.check(int(vals['life']) < 8000000 and 'Oak Sage 1457' in notes['life'], f'life limited by the typed Oak Sage: {notes}')
+    T.eq(M.fit('mock_high', {'ias': '-100', 'pierce': '500'}, pre), ({'ias': '-100', 'pierce': '500'}, {}), 'fitting values stay')
+
+
+@T.test
 def throwing_weapons_are_offered_with_a_full_stack():
     E = engine()
     M = E.M
