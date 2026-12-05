@@ -273,6 +273,33 @@ class CharacterWindow(StatEditMixin):
         self.tab.set({'equipment': 'inventory', 'progress': 'stats'}.get(tab, tab))
         self.show_tab()
         self.redraw()
+        self.offer_grid_fix()
+
+    def offer_grid_fix(self):
+        """Items hanging off their grid (another editor, an old CapyV2 base change): listed, and moved to free
+        cells and saved when the user agrees. The game would drop them at join and an item too big to send is
+        lost."""
+        try:
+            bad = self.ch.grid_problems()
+        except Exception:
+            return
+        if not bad:
+            return
+        lines = '\n'.join(f"- {clean(e.it.get('name', '?'))}: {reason}" for e, reason in bad[:12])
+        self.set_status(T('ch.grid.found', '{n} item(s) hang off their grid: the game would drop them at join',
+                          n=len(bad)), True)
+
+        def ask():
+            try:
+                yes = messagebox.askyesno(T('ch.title', 'Character'), T(
+                    'ch.grid.ask', 'These items are outside their grid. The game drops such an item on the ground '
+                    'when the character joins, and a big one can be lost:\n\n{lines}\n\nMove them to free places '
+                    'now and save?', lines=lines), parent=self.top)
+            except Exception:
+                return
+            if yes:
+                self.save(T('ch.grid.saved', 'items moved back inside their grid'))
+        self.top.after_idle(ask)
 
     def close(self):
         if self.dirty():
@@ -907,6 +934,7 @@ class CharacterWindow(StatEditMixin):
         self.redraw()
         self._init_state(False)
         self.refresh_progress(False)
+        self.offer_grid_fix()
         return True
 
     def discard(self):
@@ -1025,6 +1053,9 @@ class CharacterWindow(StatEditMixin):
         if app.path:
             app.load(app.path, keep_selection=True)
         self.set_status(msg + (T('cr.backup', ' - backup: {file}', file=os.path.basename(bak)) if bak else ''))
+        fixes = getattr(self.ch, 'grid_fixes', None)
+        if fixes:                                           # an item that hung off its grid was moved inside it
+            self.set_status(self.status.cget('text') + ' - ' + '; '.join(fixes))
         warn = getattr(self.ch, 'legit_warnings', None)
         if warn:                                            # Legit mode: suspicious findings only warn
             import mxl_legit

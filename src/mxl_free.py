@@ -92,6 +92,7 @@ def _free_character_save():
 
     def save(self, backup=True):
         from mxl_save import commit_file, load_character, EditError
+        self.grid_fixes = self.fix_grid()     # never an item hanging off its grid (the game drops and loses it)
         content = self.build()
         import mxl_legit                      # Legit mode: nothing impossible is written (raises CharError)
         self.legit_warnings = mxl_legit.guard_character(content, getattr(self, 'raw', None))

@@ -127,7 +127,7 @@ BODYLOC_CODES = ['', 'head', 'neck', 'tors', 'rarm', 'larm', 'rrin', 'lrin', 'be
 MERC_SLOTS = (1, 2, 3, 4, 5, 8, 9, 10)
 INV_W, INV_H = 15, 10
 LOC_STORED, LOC_EQUIPPED, LOC_BELT = 0, 1, 2
-PANEL_INVENTORY, PANEL_CUBE = 1, 4
+PANEL_INVENTORY, PANEL_CUBE, PANEL_STASH = 1, 4, 5
 # (cols, rows) of a stored panel other than the inventory (cube 4, personal stash 5) for a Character, or None:
 # set by a folder profile whose character file holds them (mxl_vanilla_pages, from the game's inventory.bin).
 # Median XL keeps its stash in files: no hook, ('store', ...) places are refused.
@@ -1478,6 +1478,116 @@ class Character:
                     return x, y
         return None
 
+    # ------------------------------------------------------------------ grid guard
+    def _panel_grid(self, panel):
+        """(cols, rows) of a stored panel of this file, or None when the file keeps no known grid for it."""
+        if panel == PANEL_INVENTORY:
+            return INV_W, INV_H
+        size_for = PANEL_SIZE
+        if size_for is None and self.version == 71:
+            from mxl_vanilla_pages import panel_size
+            size_for = panel_size
+        try:
+            return size_for(self, panel) if size_for is not None else None
+        except Exception:
+            return None
+
+    def _item_size(self, e):
+        try:
+            return self.data.base(e.it['code']).size
+        except Exception:
+            return None
+
+    def grid_problems(self):
+        """[(entry, reason)] for items that hang off their grid (x + w > cols, y + h > rows, negative), lie on
+        another item of the same grid, or sit past the 16 belt cells. The game drops such an item at join (an
+        item too big to send is then lost), so a save never keeps one: see fix_grid."""
+        out, used = [], {}
+        for e in self.items:
+            it = e.it
+            if it.get('location') == LOC_BELT:
+                if not 0 <= it.get('x', 0) < 16:
+                    out.append((e, T('ch.grid.belt', 'outside the belt')))
+                continue
+            if it.get('location') != LOC_STORED:
+                continue
+            panel = it.get('panel', PANEL_INVENTORY)
+            grid, size = self._panel_grid(panel), self._item_size(e)
+            if not grid or not size:
+                continue
+            (cols, rows), (w, h), x, y = grid, size, it['x'], it['y']
+            cells = {(cx, cy) for cx in range(x, x + w) for cy in range(y, y + h)}
+            taken = used.setdefault(panel, set())
+            if not (0 <= x and 0 <= y and x + w <= cols and y + h <= rows):
+                out.append((e, T('ch.grid.outside', 'hangs off the {cols}x{rows} grid at column {x}, row {y}',
+                                 cols=cols, rows=rows, x=x + 1, y=y + 1)))
+            elif cells & taken:
+                out.append((e, T('ch.grid.overlap', 'lies on another item at column {x}, row {y}', x=x + 1, y=y + 1)))
+            else:                             # an item moved later keeps none of these cells
+                taken |= cells
+        return out
+
+    def _free_spot(self, panel, w, h, near, taken):
+        grid = self._panel_grid(panel)
+        if not grid:
+            return None
+        cols, rows = grid
+        best = None
+        for x in range(cols - w + 1):
+            for y in range(rows - h + 1):
+                if any((cx, cy) in taken for cx in range(x, x + w) for cy in range(y, y + h)):
+                    continue
+                d = (x - near[0]) ** 2 + (y - near[1]) ** 2
+                if best is None or d < best[0]:
+                    best = (d, x, y)
+        return best and best[1:]
+
+    def fix_grid(self):
+        """Moves every item of grid_problems to the nearest free cell of its own grid, else of the inventory,
+        cube or stash. Returns [text] of what moved; raises CharError (nothing changed) when an item fits
+        nowhere."""
+        bad = self.grid_problems()
+        if not bad:
+            return []
+        bad_ids = {id(e) for e, _r in bad}
+        taken = {}
+        for e in self.items:                  # cells of the good items only
+            it = e.it
+            if id(e) in bad_ids or it.get('location') != LOC_STORED:
+                continue
+            size = self._item_size(e)
+            if size:
+                taken.setdefault(it.get('panel', PANEL_INVENTORY), set()).update(
+                    (cx, cy) for cx in range(it['x'], it['x'] + size[0]) for cy in range(it['y'], it['y'] + size[1]))
+        plan = []
+        for e, _reason in bad:
+            it, size = e.it, self._item_size(e) or (1, 1)
+            home = it.get('panel', PANEL_INVENTORY) if it.get('location') == LOC_STORED else PANEL_INVENTORY
+            order = [home] + [p for p in (PANEL_INVENTORY, PANEL_CUBE, PANEL_STASH) if p != home]
+            for panel in order:
+                spot = self._free_spot(panel, size[0], size[1], (it['x'], it['y']), taken.setdefault(panel, set()))
+                if spot:
+                    taken[panel].update((cx, cy) for cx in range(spot[0], spot[0] + size[0])
+                                        for cy in range(spot[1], spot[1] + size[1]))
+                    plan.append((e, panel, spot))
+                    break
+            else:
+                raise CharError(T('ch.grid.no_room', '{item} hangs off its grid and there is no free place for it: '
+                                  'make room in the inventory, then save again', item=it.get('name', '?')))
+        done, names = [], {PANEL_INVENTORY: T('ch.inventory_t', 'Inventory'), PANEL_CUBE: T('ch.grid.cube', 'Cube'),
+                           PANEL_STASH: T('ch.grid.stash', 'Stash')}
+        for e, panel, (x, y) in plan:
+            moved = e.moved(self.data, location=LOC_STORED, equipped=0, x=x, y=y, panel=panel)
+            if self.version == 71:
+                new = self._read_classic_entry(self._old_blob(Entry(e.it, moved, e.classic)))
+                e.it, e.blob, e.classic = new.it, new.blob, new.classic
+            else:
+                e.blob = moved
+                e.it = blob_item(moved, mxl_v109.Data109(self.data) if isinstance(moved, mxl_v109.Raw109) else self.data)
+            done.append(T('ch.grid.moved', '{item} moved to {grid} column {x}, row {y}', item=e.it.get('name', '?'),
+                          grid=names.get(panel, panel), x=x + 1, y=y + 1))
+        return done
+
     def from_stash_blob(self, blob, stash_data):
         """Use the destination character's codec for items from a shared stash."""
         if self.version != 95:
@@ -1605,6 +1715,7 @@ class Character:
     def save(self, backup=True):
         """Writes the character (collector's safe writer: game closed, verification, backup). Returns the backup."""
         from mxl_save import commit_file, load_character, EditError
+        self.grid_fixes = self.fix_grid()     # never an item hanging off its grid (the game drops and loses it)
         content = self.build()
         import mxl_legit                      # Legit mode: nothing impossible is written (raises CharError)
         self.legit_warnings = mxl_legit.guard_character(content, getattr(self, 'raw', None))
