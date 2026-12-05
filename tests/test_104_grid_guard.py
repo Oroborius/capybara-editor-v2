@@ -25,6 +25,8 @@ def _char():
     E = _engine()
     import mxl_char as MC
     if VANILLA:
+        import mxl_vanilla_pages                 # the window installs it: cube / stash grids of the file
+        MC.PANEL_SIZE = mxl_vanilla_pages.panel_size
         src = os.path.join(T.REPO, '.cache', 'samples', 'vanilla', 'complex.d2s')
         if not os.path.isfile(src):
             T.skip('no vanilla sample')
@@ -110,6 +112,49 @@ def no_free_place_refuses_the_save():
     finally:
         ch._free_spot = real
     T.check(e in [b[0] for b in ch.grid_problems()], 'item still flagged')
+
+
+@T.test
+def a_copy_keeps_nothing_off_its_grid():
+    _E, MC, ch = _char()
+    _push_off(MC, ch)
+    ch.save(backup=False)                         # (moves it back) - write an off-grid file by hand instead:
+    e = _push_off(MC, ch)
+    content = ch.build()
+    with open(ch.path, 'wb') as f:
+        f.write(content)
+    MC.copy_character(ch.path, 'Gridcopy', ch.data)
+    dst = os.path.join(os.path.dirname(ch.path), 'Gridcopy.d2s')
+    try:
+        T.eq(MC.Character(dst, ch.data).grid_problems(), [], 'the copy has nothing off its grid')
+        T.check(MC.Character(ch.path, ch.data).grid_problems(), 'the original file is left as it was')
+    finally:
+        os.remove(dst)
+    _ = e
+
+
+@T.test
+def a_belt_item_past_the_worn_belt_is_moved():
+    if not VANILLA:
+        T.skip('belt rows are read in folder profiles only')
+    _E, MC, ch = _char()
+    cells = ch._belt_cells()
+    T.check(cells in (4, 8, 12, 16), f'belt slots {cells}')
+    belt = [e for e in ch.items if e.it['location'] == MC.LOC_BELT]
+    if not belt:
+        T.skip('no belt item in the sample')
+    if cells >= 16:                               # a 4-row belt worn: test as with a 1-row one, one potion
+        cells = 4
+        ch._belt_cells = lambda: 4
+        for other in belt[1:]:
+            ch.items.remove(other)
+    e = belt[0]
+    e.blob = e.moved(ch.data, location=MC.LOC_BELT, equipped=0, x=cells, y=0, panel=0)
+    e.it = MC.blob_item(e.blob, ch.data)
+    T.eq([b[0] for b in ch.grid_problems()], [e], 'the potion past the belt is reported')
+    ch.save(backup=False)
+    T.check(ch.grid_fixes, f'moved: {ch.grid_fixes}')
+    T.eq(ch.grid_problems(), [], 'saved inside')
 
 
 T.main(globals())

@@ -1226,6 +1226,7 @@ class Character:
                               'window): it has been reloaded, try again'))
         dst = os.path.join(folder, new_name + '.d2s')
         self.set_name(new_name, allow_invalid_name=allow_invalid_name)
+        self.grid_fixes = self.fix_grid()     # the new file keeps no item hanging off its grid
         content = self.build()
 
         def verify(tmp):
@@ -1498,16 +1499,29 @@ class Character:
         except Exception:
             return None
 
+    def _belt_cells(self):
+        """Slots of the worn belt: 4 per row, rows from the game's belts table (no belt: one row) in a folder
+        profile; 16 in Median XL (its belts are not read here)."""
+        if PANEL_SIZE is None and self.version != 71:
+            return 16
+        try:
+            import mxl_profile
+            worn = self.equipped(False).get(8)
+            return 4 * (mxl_profile.belt_rows(self.data, worn.it['code']) if worn is not None else 1)
+        except Exception:
+            return 16
+
     def grid_problems(self):
         """[(entry, reason)] for items that hang off their grid (x + w > cols, y + h > rows, negative), lie on
         another item of the same grid, or sit past the 16 belt cells. The game drops such an item at join (an
         item too big to send is then lost), so a save never keeps one: see fix_grid."""
         out, used = [], {}
+        belt = self._belt_cells()
         for e in self.items:
             it = e.it
             if it.get('location') == LOC_BELT:
-                if not 0 <= it.get('x', 0) < 16:
-                    out.append((e, T('ch.grid.belt', 'outside the belt')))
+                if not 0 <= it.get('x', 0) < belt:
+                    out.append((e, T('ch.grid.belt', 'outside the belt ({n} slots)', n=belt)))
                 continue
             if it.get('location') != LOC_STORED:
                 continue
@@ -1955,6 +1969,7 @@ def copy_character(path, new_name, data, *, allow_invalid_name=False):
         raise CharError(T('ch.err.exists', '{name} already exists', name=new_name))
     c = Character(path, data)
     c.set_name(new_name, allow_invalid_name=allow_invalid_name)
+    c.grid_fixes = c.fix_grid()               # the copy keeps no item hanging off its grid
     content = c.build()
 
     def verify(tmp):

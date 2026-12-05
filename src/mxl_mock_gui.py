@@ -352,6 +352,33 @@ def _prefill(key, **over):
     return dict(hit)
 
 
+
+def _grid_checked(path, raw, data):
+    """A new mock character never keeps an item hanging off its grid or lying on another: such an item is moved to
+    a free cell (Character.fix_grid) and the file written again; when there is no room the file is removed and
+    the plan refused. Returns the bytes on disk."""
+    import mxl_char as MC
+    try:
+        ch = MC.Character(path, data)
+        bad = ch.grid_problems()
+    except Exception as e:                 # not readable here: the editor's own reader will say so
+        print('mock: grid check skipped:', e)
+        return raw
+    if not bad:
+        return raw
+    try:
+        ch.save(backup=False)
+    except Exception as e:
+        try:
+            MC.set_read_only(path, False)
+            os.remove(path)
+        except OSError:
+            pass
+        raise M.PlanError(T('mock.err.grid', 'An item does not fit its grid: {error}', error=e))
+    print('mock: items moved inside their grid:', '; '.join(ch.grid_fixes or ()))
+    with open(path, 'rb') as f:
+        return f.read()
+
 class _Tip:
     """A small hover hint (unit and range of a field)."""
 
@@ -1107,6 +1134,7 @@ class MockPage:
             if not folder:
                 raise M.PlanError(T('mock.err.folder', 'No save folder.'))
             path = M.write_new(raw, folder, name, read_only=self.read_only.get(), allow_invalid_name=True)
+            raw = _grid_checked(path, raw, self.app.data)
         except (M.PlanError, OSError) as e:
             self._show_errors({'': str(e)})
             return None
