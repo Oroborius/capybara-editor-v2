@@ -786,6 +786,16 @@ class Mod:
             out = out + [dict(id=152, param=None, value=1)]
         if Creator._vanilla():
             lo, hi = self.raw[2], self.raw[3]
+            if data.prop_func[self.prop] == 14:
+                # sockets (ITEMMODS_PropertyFunc14): a roll of 0 or less takes the param instead (Artificer's /
+                # Jeweler's: param 3 / 4, no min / max); the item always gets at least one socket
+                try:
+                    p = int(self.raw[1] or 0)
+                except (TypeError, ValueError):
+                    p = 0
+                for s in out:
+                    if s['id'] == NUM_SOCKETS:
+                        s['value'] = max(1, s['value'] if s['value'] > 0 else p)
             if data.prop_func[self.prop] == 36:
                 # random class skills: the sheet's range is the CLASS (the stat's param), the bonus is the
                 # property's own value (the server's rule: Hellfire Torch rolls +3 to one class)
