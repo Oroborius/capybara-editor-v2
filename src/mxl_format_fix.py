@@ -802,9 +802,40 @@ def _install_bytime_text():
     st._stat_text = _stat_text
 
 
+def _install_stack_max():
+    """ItemBase.stack_max = the table's maxstack (offset 232). The shared reader takes minstack (228): javelins 30
+    instead of 60, keys 1 instead of 12. Older tables without a value at 232 keep the one at 228."""
+    import os
+    import struct
+    import mxl_data
+    if getattr(mxl_data.Data, '_stack_fix', False):
+        return
+    orig = mxl_data.Data._load_bases
+
+    def _load_bases(self, *a, **k):
+        out = orig(self, *a, **k)
+        for kind in ('weapons', 'misc'):
+            try:
+                with open(os.path.join(self.folder, kind + '.bin'), 'rb') as f:
+                    b = f.read()
+                n = struct.unpack_from('<I', b)[0]
+                size = (len(b) - 4) // n
+            except (OSError, struct.error, ZeroDivisionError):
+                continue
+            for o in range(4, 4 + n * size, size):
+                base = self.bases.get(b[o + 128:o + 132].decode('latin1'))
+                if base is not None and base.kind == kind and base.stack_max is not None:
+                    object.__setattr__(base, 'stack_max',            # a frozen dataclass
+                                       min(MAX_QUANTITY, max(struct.unpack_from('<2I', b, o + 228))))
+        return out
+    mxl_data.Data._load_bases = _load_bases
+    mxl_data.Data._stack_fix = True
+
+
 def install():
     if getattr(mxl_format, '_sigma_fix', False):
         return
+    _install_stack_max()
     mxl_format.QUALITY.setdefault(9, TEMPERED)
     mxl_format.parse_item = parse_item
     try:

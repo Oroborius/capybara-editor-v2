@@ -1702,6 +1702,12 @@ def full_ith_inventory_keeps_regular_swap_charms():
         T.eq(mc['stash_regular'], count, 'regular charms in the stash')
         T.eq(M.summary_rows(mp, 'A', role='mock'), M.summary_rows(mc, 'A', role='mock'),
              'summary and clone profile agree with the generated save')
+        rows = {r[1]: r for r in M.summary_rows(mc, 'A', role='mock')}
+        base_t = M.totals(baseline_model, 'A')
+        T.eq((rows['Mana after charm swap'][2].split()[0], rows['Life after charm swap'][2]),
+             (M._num(M.mana_of(baseline_model, base_t)[0]), M._num(M.life_of(baseline_model, base_t))),
+             'the summary shows mana and life after the swap')
+        T.eq((rows['Mana after charm swap'][3], M.BAD in (rows['Mana'][3], rows['Off-screen mana'][3])), (M.GOOD, False), 'good after the swap: no red mana')
         for it in charms:
             if it['panel'] == 1 and M._is_ith(it):
                 it['panel'] = 5

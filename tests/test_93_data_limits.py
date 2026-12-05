@@ -122,6 +122,18 @@ def defense_range_of_bases():
 def stack_size_from_maxstack():
     E = engine()
     stacks = [c for c in E.data.bases if E.data.base(c).stack_max]
+    for kind in ('weapons', 'misc'):                    # maxstack is at 232, minstack at 228
+        with open(os.path.join(E.data.folder, kind + '.bin'), 'rb') as f:
+            b = f.read()
+        n = struct.unpack_from('<I', b)[0]
+        size = (len(b) - 4) // n
+        for o in range(4, 4 + n * size, size):
+            c = b[o + 128:o + 132].decode('latin1')
+            if c in stacks and E.data.base(c).kind == kind:
+                T.eq(E.data.base(c).stack_max, min(511, max(struct.unpack_from('<2I', b, o + 228))), f'{c} maxstack')
+    if VANILLA:
+        T.eq([E.data.base(c).stack_max for c in ('jav ', 'aqv ', 'cqv ', 'key ', 'tbk ')], [60, 350, 250, 12, 20],
+             '1.14d stack sizes')
     want = [c for c in ('aqv ', 'cqv ', 'tkf ') if c in stacks] if VANILLA else sorted(stacks)[:3]
     T.check(len(want) >= 2, f'stackable bases: {want}')
     for c in want:

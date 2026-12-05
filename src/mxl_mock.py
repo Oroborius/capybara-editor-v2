@@ -771,6 +771,7 @@ def model_from_character(ch, size=None):
     set_ids = {'A': set(), 'B': set(), None: set()}
     shields = {}
     excess = stash_ith = stash_regular = 0
+    stash_units = []
     for e in ch.items:
         it = e.it
         code = it.get('code', '')
@@ -809,6 +810,7 @@ def model_from_character(ch, size=None):
                     stash_ith += 1
                 else:
                     stash_regular += 1
+                    stash_units.append(Unit('charm', f"{code.strip()}@stash {it.get('x')},{it.get('y')}", lists_of(it)))
             else:
                 units.append(Unit('charm', f"{code.strip()}@{it.get('x')},{it.get('y')}", lists_of(it), None, ith))
     return dict(name=ch.name, cls=cls, level=st.get(12, 0), active_weapon=struct.unpack_from('<I', head, 0x10)[0],
@@ -816,7 +818,7 @@ def model_from_character(ch, size=None):
                 base_mana_raw=st.get(9, 0), base_life_raw=st.get(7, 0), stat_points=st.get(4, 0), skills=sk,
                 units=units, set_ids=set_ids, set_data=data, set_tables=set_tables,
                 shields=shields, size=size if size is not None else len(ch.raw), excess_jewels=excess,
-                stash_ith=stash_ith, stash_regular=stash_regular)
+                stash_ith=stash_ith, stash_regular=stash_regular, stash_units=stash_units)
 
 
 def wrap32(x):
@@ -1214,6 +1216,19 @@ def pct_fp(v, pct):
     return v + (v // 100) * pct
 
 
+def charm_swap(model):
+    """The model after the planned charm swap: the regular stash charms take the places of inventory Ith charms.
+    None when there is nothing to swap."""
+    stash = model.get('stash_units') or []
+    ith = [u for u in model['units'] if u.kind == 'charm' and u.ith]
+    n = min(len(stash), len(ith))
+    if not n:
+        return None
+    out = {id(u) for u in ith[:n]}
+    return dict(model, units=[u for u in model['units'] if id(u) not in out] + stash[:n], stash_units=[],
+                stash_regular=len(stash) - n, stash_ith=model.get('stash_ith', 0) + n)
+
+
 def mana_of(model, t, bo=False, energy=False):
     complete = len(t.get('complete_sets', ()))
     fallback = 0
@@ -1475,6 +1490,21 @@ def analyze(model, side=None, bo=False, energy=False, *, targets=None):
         f"{', ' + str(sum(t['sources'].get(MEDITATION, {}).values())) + ' source(s)' if med else ''})"
         + ('  ROLL-OVER' if regen > cap else ''), st)
     add('life', 'Life', _num(life), BAD if life >= ROLL else WARN if life > 7900000 else GOOD)
+    after = charm_swap(model)
+    if after:
+        ta = _totals(after, side)
+        ma, la = mana_of(after, ta, bo, energy)[0], life_of(after, ta, bo)
+        ba = band_info(ma, tk)
+        frac = ba['funky'] and not ba['exact'] and (bo or not bo_pct(after, ta))
+        add('swap_mana', 'Mana after charm swap', f"{_num(ma)} ("
+            + ('funky' if ba['funky'] else f"good band {ba['band']}" if ba['good'] else f"BAD band {ba['band']}")
+            + f"), off-screen {_num(ba['offscreen'])}" + (' FRACTION: not exact' if frac else ''),
+            BAD if frac or not (ba['funky'] or ba['good']) else GOOD)
+        if C[-1][3] == GOOD:                        # the mana now is only the state before the swap: no alarm
+            C[:] = [(k, lab, txt + ' - before the charm swap', WARN) if k in ('mana', 'offscreen') and st == BAD
+                    else (k, lab, txt, st)
+                    for k, lab, txt, st in C]
+        add('swap_life', 'Life after charm swap', _num(la), BAD if la >= ROLL else WARN if la > 7900000 else GOOD)
     st = BAD if sm['max'] > ROLL else WARN if sm['max'] < ROLL * 0.95 else GOOD
     hs = f", Holy Shield {sm['hs_lvl']} +{sm['hs_min']}-{sm['hs_max']}" if sm['hs_lvl'] else ''
     add('damage', 'Smite damage', f"PvM {sm['min']}-{sm['max']} (lvl {sm['slvl']}, str {sm['strength']:g}, "
@@ -3196,12 +3226,14 @@ def model_from_plan(P, raw=None):
     set_tables = _set_tables(_DATA)
     units, set_ids, shields = [], {'A': set(), 'B': set(), None: set()}, {}
     stash_ith = stash_regular = charm_index = 0
+    stash_units = []
     for u in P['units']:
         if u.stash:
             if u.ith:
                 stash_ith += 1
             else:
                 stash_regular += 1
+                stash_units.append(Unit('charm', f'cm1@stash {u.name}', [list(s.lines) for s in u.slots]))
             continue
         L = [list(s.lines) for s in u.slots]
         if u.ith and u.kind != 'jewel':
@@ -3231,7 +3263,7 @@ def model_from_plan(P, raw=None):
                 skills={first + i: lv for i, lv in enumerate(sk) if lv}, units=units, set_ids=set_ids, set_data=_DATA, set_tables=set_tables,
                 shields=shields, size=len(raw) if raw is not None else len(build(P)), excess_jewels=0, es=o['es'],
                 target_tk=o['tk'],
-                stash_ith=stash_ith, stash_regular=stash_regular)
+                stash_ith=stash_ith, stash_regular=stash_regular, stash_units=stash_units)
 
 
 # ---------------------------------------------------------------------------------- categories and the profile
@@ -3386,7 +3418,7 @@ def _summary_rows(model, side=None, bo=False, role=None):
     v = a['values']
     rows = []
     status = {k: (lab, txt, st) for k, lab, txt, st in a['checks']}
-    for k in ('mana', 'offscreen', 'regen', 'life', 'damage', 'hf', 'stun', 'delirium', 'size', 'lines', 'lists',
+    for k in ('mana', 'swap_mana', 'offscreen', 'regen', 'life', 'swap_life', 'damage', 'hf', 'stun', 'delirium', 'size', 'lines', 'lists',
               'ith_stash', 'regular_stash'):
         if k in status:
             lab, txt, st = status[k]
