@@ -686,4 +686,40 @@ def vanilla_empty_belt_menu_explains_read_only_cell():
         G.app._capy_clip = clip
 
 
+
+@T.test
+def vanilla_merc_view_without_a_merc_shows_nothing_of_the_player():
+    """Tester 2026-12-06: (4) Merc / Belt / Iron Golem on a character without a hired mercenary showed the
+    player's doll and inventory. Every redraw (the I / II buttons call the plain one) keeps them away."""
+    vanilla()
+    cw, _w, _g, _f = _vanilla_char()
+    ch = cw.ch
+    real = type(ch)
+    nomerc = type('NoMerc', (real,), {'merc_hired': property(lambda self: False)})
+    ch.__class__ = nomerc
+    try:
+        cw._show_inventory('merc')
+        T.pump(4)
+        for how, redraw in (('view switch', None), ('plain redraw', lambda: real_redraw(cw)), ('page redraw', cw.redraw)):
+            if redraw:
+                redraw()
+                T.pump(2)
+            T.eq(cw.visible_boxes(), [], f'{how}: no equipment box of the player')
+            T.eq([i for i in cw.inv.find_all() if cw.inv.type(i) == 'image'], [], f'{how}: no inventory item drawn')
+            T.check(cw.inv.winfo_reqheight() <= 3, f'{how}: inventory grid hidden ({cw.inv.winfo_reqheight()})')
+            T.eq(cw.target_at(cw.inv, T.NS(x=5, y=5)), None, f'{how}: no inventory cell to click')
+        cw._show_inventory('person')
+        T.pump(4)
+        T.check(cw.visible_boxes(), 'the person view shows the doll again')
+    finally:
+        ch.__class__ = real
+        cw._show_inventory('person')
+        T.pump(2)
+
+
+def real_redraw(cw):
+    import mxl_char_gui
+    cls = next(c for c in type(cw).__mro__ if 'redraw' in c.__dict__ and c.__module__ == 'mxl_char_gui')
+    cls.__dict__['redraw'](cw)
+
 T.main(globals())

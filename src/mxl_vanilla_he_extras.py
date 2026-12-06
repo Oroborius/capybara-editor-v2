@@ -1399,8 +1399,8 @@ class ItemEdit(ItemPanes):
                     number = int(value.get())
                     if sid == CHARGED_SKILL:
                         maximum = int(max_charges.get())
-                        if not 0 <= number <= maximum <= 255:
-                            raise ValueError('Current and maximum charges must be 0–255, with current at most maximum.')
+                        if not (0 <= number <= 255 and 0 <= maximum <= 255):   # the game takes current > maximum
+                            raise ValueError('Current and maximum charges must each be 0–255.')
                         number |= maximum << 8
                     if is_timed_stat(data, sid):
                         number = pack_time_values(span.current(), number, int(max_charges.get()))

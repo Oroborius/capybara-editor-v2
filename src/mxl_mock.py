@@ -3733,8 +3733,12 @@ def _parse(k, v):
 
 def character_preset_fields(ch):
     """Generator fields with an equivalent on the character's active weapon set."""
-    model = model_from_character(ch)
+    worn = model_from_character(ch)
+    # inventory Ith charms: the plan's values are after the charm swap (the regular stash charms in their places);
+    # the aura sources are counted before it (an Ith charm's source stays after the swap)
+    model = charm_swap(worn) or worn
     t = totals(model, sides(model)[0])
+    t_worn = totals(worn, sides(worn)[0])
     stats, auras = t['T'], t['aura_lv']
     bo = bo_pct(model, t)
     fields = dict(cls=CLASSES[ch.cls], level=ch.level,
@@ -3750,7 +3754,10 @@ def character_preset_fields(ch):
     fields.update({key: auras.get(aid, 0) for key, aid in AURA_FIELD_SOURCE.items()})
     for key, aid in dict(prayer_sources=PRAYER, hf_sources=HOLY_FREEZE,
                          hsk_sources=HOLY_SHOCK, hfire_sources=HOLY_FIRE).items():
-        fields[key] = sum(t['sources'].get(aid, {}).values())
+        fields[key] = sum(t_worn['sources'].get(aid, {}).values())
+    fields['ith_inv'] = min(CHARM_COUNT, sum(1 for u in worn['units'] if u.kind == 'charm' and u.ith))
+    fields['ith_charms'] = min(ITH_STASH_MAX, worn.get('stash_ith', 0))
+    fields['ith_weapon'] = any(u.ith and u.kind == 'gear' for u in worn['units'])
     for name, flat, _, per_level in RESISTANCES[:3]:
         fields[f'res_{name}'] = element_res_total(stats.get(flat, 0), stats.get(per_level, 0), ch.level)
     for key, ids in dict(abs_pct=(142, 144, 148), abs_flat=(143, 145, 149), dodge=(338, 339, 340)).items():

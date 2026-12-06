@@ -576,12 +576,19 @@ class CharacterWindow(StatEditMixin):
     def is_merc(self):
         return bool(self.merc.get())
 
+    def merc_view_empty(self):
+        """The Merc / Belt / Iron Golem view of a character without a hired mercenary: nothing of the player's."""
+        view = getattr(self, 'inv_view', None)
+        return bool(view is not None and view.get() == 'merc' and not self.ch.merc_hired)
+
     def slot_of(self, box):
         """The slot an equipment box stands for: set II's 11 / 12 for the weapon boxes when the character's set II
         is chosen; never on the mercenary view (his slots are MERC_SLOTS: one weapon set)."""
         return SET2.get(box, box) if self.wset.get() == 2 and not self.is_merc() else box
 
     def visible_boxes(self):
+        if self.merc_view_empty():
+            return []
         return [b for b in self.doll_layout if not self.is_merc() or b in MERC_SLOTS]
 
     def on_view(self):
@@ -715,7 +722,9 @@ class CharacterWindow(StatEditMixin):
         eq = self.ch.equipped(merc)
         cv = self.doll
         cv.delete('all')
-        native = self.vanilla_he and self.he_inventory_art and not merc
+        empty = self.merc_view_empty()
+        hide = merc or empty                         # no player inventory on the Merc / Belt view
+        native = self.vanilla_he and self.he_inventory_art and not hide
         if native:
             cv.create_image(0, 0, image=self.he_inventory_art['doll'], anchor='nw')
             V.weapon_tabs(self)
@@ -740,13 +749,13 @@ class CharacterWindow(StatEditMixin):
         if self.vanilla_he:
             footer = self.he_inventory_footer
             footer.delete('all')
-            footer.configure(height=1 if merc else self.he_footer_height)
-            if not merc:
+            footer.configure(height=1 if hide else self.he_footer_height)
+            if not hide:
                 if native:
                     footer.create_image(0, 0, image=self.he_inventory_art['footer'], anchor='nw')
                 footer.create_text(*V.pixels(footer, 109, 31), anchor='w', text=f'{self.ch.stat(14):,}',
                                    font=V.font(), fill='#ecca79')
-        if merc:
+        if hide:
             if not self.vanilla_he:
                 self.inv_label.configure(text=T('ch.merc_no_inv', '(the mercenary has no inventory)'))
             inv.configure(height=1)
@@ -785,7 +794,7 @@ class CharacterWindow(StatEditMixin):
                 if x * c <= ev.x < (x + w) * c and y * c <= ev.y < (y + h) * c:
                     return ('slot', self.slot_of(box))
             return None
-        if self.is_merc():
+        if self.is_merc() or self.merc_view_empty():
             return None
         return ('inv', ev.x // c - dx, ev.y // c - dy)
 

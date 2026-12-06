@@ -1910,6 +1910,31 @@ def prayer_sources_beyond_the_charms_sit_on_gear_and_load_counts_them_all():
 
 
 @T.test
+def load_counts_ith_charms_and_the_loaded_fields_plan_again():
+    """Tester 2026-12-06: Load current character on a character with Ith charms read their aura levels but not the
+    Ith charm counts, so planning the loaded fields failed ("Barbs Aura: 3767 levels need 122 lists, 120 free")."""
+    E = engine()
+    M = E.M
+    for key, over in (('mock_high', dict(ith_inv=10, ith_charms=5)), ('pt_mid', dict(ith_inv=40, ith_charms=3))):
+        P = M.plan(key, 'IthLoad', **over)
+        path = os.path.join(E.saves, 'IthLoad.d2s')
+        with open(path, 'wb') as f:
+            f.write(M.build(P))
+        fields = M.character_preset_fields(E.MC.Character(path, E.data))
+        T.eq((fields.get('ith_inv'), fields.get('ith_charms')), (over['ith_inv'], over['ith_charms']),
+             f'{key}: Load reads the Ith charm counts')
+        pre = M.prefill(key)
+        form = {k: (v if type(v) is bool else str(v)) for k, v in fields.items() if k in M.FIELD_KEYS}
+        try:
+            Q = M.plan(key, 'IthAgain', **M.edited(form, pre))
+        except M.PlanError as e:
+            T.check(False, f'{key}: the loaded fields plan again ({e}, field {e.key})')
+            continue
+        for aura in ('thorns', 'barbs'):
+            T.eq(Q['o'][aura], P['o'][aura], f'{key}: {aura} kept')
+
+
+@T.test
 def loaded_dr_leaves_out_the_set_bonus_and_resists_land_on_target():
     E = engine()
     M = E.M
