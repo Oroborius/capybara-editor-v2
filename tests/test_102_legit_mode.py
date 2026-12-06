@@ -1374,6 +1374,33 @@ def every_staffmod_skill_is_offered_and_the_item_level_follows():
 
 
 @T.test
+def runeword_item_level_survives_a_low_tier_skill_pick():
+    """Player: Fury on Greater Talons at 99, Skill 1 Fade keeps 99, Skill 2 Dragon Talon silently set 24. Dragon Talon
+    is a tier-1 skill the game rolls only up to item level 24, so the pick is refused and 99 stays."""
+    need()
+    win = T.chartab()
+    w = _open_creator(win)
+    cr = w.cr
+    row = next(i for i, r in enumerate(cr.data.runewords) if cr.data.key(r[0]) == 'Fury')
+    cls = [b for b in cr.runeword_bases(row) if cr.staffmod_class(b.code) == 'ass']
+    T.check(cls, 'a Fury base with class staff mods exists')
+    spec = cr.new_spec('runeword', cls[0].code, row)
+    spec['sockets'] = len(cr.data.runewords[row][1])
+    spec['ilvl'] = 99
+    w.spec = spec
+    w.load_spec(spec)
+    names = {n: i for i, n, _m in cr.staffmod_choices(w.spec, any_level=True)}
+    dt = next(i for n, i in names.items() if 'Dragon Talon' in n)
+    fade = next(i for n, i in names.items() if n.startswith('Fade'))
+    w.set_staffmod(0, sid=fade)
+    T.eq(w.spec['ilvl'], 99, 'Fade keeps 99')
+    w.set_staffmod(1, sid=dt)
+    T.eq(w.spec['ilvl'], 99, 'Dragon Talon does not move the item level')
+    T.eq([x[0] for x in w.spec['staffmods']], [fade], 'Dragon Talon refused')
+    w.top.destroy()
+
+
+@T.test
 def creator_offers_exactly_what_possible_lists():
     """The dev kit's possible() lists what can spawn on a base at a quality and item level; the creator must offer
     exactly that: prefixes, suffixes, automagic, staff-mod skills, sockets, ethereal and superior rows."""

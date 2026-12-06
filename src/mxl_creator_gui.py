@@ -2737,6 +2737,8 @@ class CreatorWindow:
         if self.spec is None or self.spec.get(key) == value:
             return
         self.spec[key] = value
+        if key == 'ilvl':
+            self.spec['_ilvl_pinned'] = True          # the user chose it: a skill pick never moves it behind their back
         if key in ('ilvl', 'superior', 'auto', 'prefix', 'suffix', 'ethereal', 'sockets'):
             self.prepare_defaults(self.spec)
             self.fill_new_rolls()
@@ -2887,6 +2889,15 @@ class CreatorWindow:
                 spec['staffmods'] = lst
                 note = (T('cr.staffmod_conflict', 'That skill cannot roll together with the others at any '
                                                             'item level.'))
+            elif not rng[0] <= spec['ilvl'] <= rng[1] and (spec.get('quality') == 'runeword' or spec.get('_ilvl_pinned')):
+                # the item level was chosen (runeword 99, or typed in): keep it and refuse the pick, say why
+                bad = lst.pop(k) if k < len(lst) else None
+                spec['staffmods'] = lst
+                self.render_options()
+                self.set_status(T('cr.staffmod_refused', 'Not applied: the game only rolls that skill at item level '
+                                  '{lo}-{hi}, and this item is level {n}. Lower the item level first.',
+                                  lo=rng[0], hi=min(rng[1], 99), n=spec['ilvl']), error=True)
+                return
             elif not rng[0] <= spec['ilvl'] <= rng[1]:
                 lo = max(rng[0], self.cr.min_ilvl(spec))
                 spec['ilvl'] = min(rng[1], lo) if lo <= rng[1] else rng[1]
