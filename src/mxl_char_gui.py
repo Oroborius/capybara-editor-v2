@@ -2119,6 +2119,11 @@ class CharacterWindow(StatEditMixin):
                          + (T('he.saved_rewards', ' - quest rewards: {rewards}', rewards=rewards) if rewards else ''))
             self.top.title(f'Median XL Capybara Editor V2 by Oroborius of eroticsMafia - {ch.name}')
             self._follow_later()
+            try:                                  # Mock Mode: a file over 8191 bytes may be refused in game
+                import mxl_mock_gui
+                mxl_mock_gui.size_warning(self.top, self.ch.path)
+            except Exception as e:
+                print('mock size warning:', e)
 
     def _save_undoable(self, ch):
         """SAVE without a rename: one undo step of the main window's Ctrl+Z (mxl_undo 'files': the file's bytes of

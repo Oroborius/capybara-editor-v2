@@ -124,6 +124,71 @@ def holds_saves():
         return False
 
 
+_SIZE_WARNED = set()                    # characters warned this session (the 8 KB note comes once each)
+SIZE_WARNING_SETTING = 'mock_size_warning'
+
+
+def size_warning(parent, path):
+    """After a manual SAVE in Mock Mode: a character file over 8191 bytes may be refused when joining a game.
+    Said once per character and session; 'Don't remind me' switches it off (setting mock_size_warning)."""
+    import settings
+    try:
+        if not holds_saves() or settings.get(SIZE_WARNING_SETTING) is False:
+            return None
+        size = os.path.getsize(path)
+    except (OSError, tk.TclError):
+        return None
+    key = os.path.normcase(os.path.abspath(path))
+    if size < M.FILE_LIMIT or key in _SIZE_WARNED:
+        return None
+    _SIZE_WARNED.add(key)
+    title = T('mock.size.title', 'Character over 8 KB')
+    text = T('mock.size.text', '{name} is {size:,} bytes, over the {limit:,} bytes the game accepts. The game may '
+             'refuse this character when it joins a game.', name=os.path.splitext(os.path.basename(path))[0],
+             size=size, limit=M.FILE_LIMIT - 1)
+    result = {'off': False}
+    top = tk.Toplevel(parent)
+    top.withdraw()
+    top.title(title)
+    top.transient(parent.winfo_toplevel())
+    top.resizable(False, False)
+    body = ttk.Frame(top, padding=14)
+    body.pack(fill='both', expand=True)
+    ttk.Label(body, text=text, wraplength=380, justify='left').pack(anchor='w')
+    row = ttk.Frame(body)
+    row.pack(anchor='e', pady=(12, 0))
+
+    def close(off=False):
+        result['off'] = off
+        top.destroy()
+
+    ok = ttk.Button(row, text=T('mock.size.ok', 'OK'), command=close)
+    ok.pack(side='right')
+    ttk.Button(row, text=T('mock.size.off', "Don't remind me"), command=lambda: close(True)).pack(side='right', padx=(0, 6))
+    top.protocol('WM_DELETE_WINDOW', close)
+    top.bind('<Return>', lambda e: close())
+    top.bind('<Escape>', lambda e: close())
+    top.update_idletasks()
+    try:
+        p = parent.winfo_toplevel()
+        top.geometry(f'+{p.winfo_rootx() + max(0, (p.winfo_width() - top.winfo_reqwidth()) // 2)}'
+                     f'+{p.winfo_rooty() + max(0, (p.winfo_height() - top.winfo_reqheight()) // 3)}')
+    except tk.TclError:
+        pass
+    top.deiconify()
+    ok.focus_set()
+    try:
+        top.grab_set()
+    except tk.TclError:
+        pass
+    _state['size_dialog'] = top
+    top.wait_window()
+    _state['size_dialog'] = None
+    if result['off']:
+        settings.put(SIZE_WARNING_SETTING, False)
+    return result['off']
+
+
 def enabled():
     """Show Mock Mode for a loaded Diablo II folder profile."""
     try:

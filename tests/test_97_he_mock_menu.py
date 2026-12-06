@@ -282,6 +282,77 @@ def loaded_fields_reach_the_plan_even_when_equal_to_the_preset():
         MG.set_mode(False)
 
 
+def _widgets(root):
+    out, stack = [], [root]
+    while stack:
+        w = stack.pop()
+        out.append(w)
+        stack.extend(w.winfo_children())
+    return out
+
+
+@T.test
+def mock_save_warns_once_about_a_file_over_8_kb():
+    """User 2026-12-06: in Mock Mode a manual SAVE of a character over 8191 bytes warns once that the game may
+    refuse it in a game; 'Don't remind me' switches the warning off."""
+    if not AVAILABLE:
+        T.skip('no 1.14d game data or sample character')
+    import settings
+    import mxl_mock as M
+    import mxl_mock_gui as MG
+
+    T.G.app.select_character('complex', T.G.app.view.get())     # (an earlier test removed its own character)
+    T.G.app.open_view(keep_page=True)
+    T.pump(20, 0.02)
+    cw = T.chartab()
+    T.check(cw is not None and os.path.isfile(cw.ch.path), f'a character file is open: {getattr(getattr(cw, "ch", None), "path", None)}')
+    MG.set_mode(True)
+    T.pump(10)
+    limit, old = M.FILE_LIMIT, settings.get(MG.SIZE_WARNING_SETTING)
+    seen = []
+
+    def answer(button):
+        def press():
+            top = MG._state.get('size_dialog')
+            if top is None or not top.winfo_exists():
+                cw.top.after(50, press)
+                return
+            seen.append(' '.join(str(w.cget('text')) for w in _widgets(top) if w.winfo_class() == 'TLabel'))
+            next(w for w in _widgets(top) if w.winfo_class() == 'TButton' and w.cget('text') == button).invoke()
+        cw.top.after(50, press)
+
+    def save():
+        n = len(seen)
+        cw.save_progress()
+        T.pump(4)
+        return len(seen) - n
+
+    try:
+        settings.put(MG.SIZE_WARNING_SETTING, None)
+        MG._SIZE_WARNED.clear()
+        T.eq(save(), 0, 'a file under the limit: no warning')
+        M.FILE_LIMIT = 1000                          # the sample is larger than this
+        answer('OK')
+        T.eq(save(), 1, 'over the limit: warned on SAVE')
+        T.check('may refuse' in seen[-1] and '999' in seen[-1], seen[-1])
+        T.eq(save(), 0, 'once per character and session')
+        MG._SIZE_WARNED.clear()
+        answer("Don't remind me")
+        T.eq(save(), 1, 'warned again in a new session')
+        T.eq(settings.get(MG.SIZE_WARNING_SETTING), False, "Don't remind me switches it off")
+        MG._SIZE_WARNED.clear()
+        T.eq(save(), 0, 'switched off: no warning')
+        MG.set_mode(False)
+        T.pump(4)
+        settings.put(MG.SIZE_WARNING_SETTING, None)
+        T.eq(save(), 0, 'Mock Mode off: no warning')
+    finally:
+        M.FILE_LIMIT = limit
+        settings.put(MG.SIZE_WARNING_SETTING, old)
+        MG._SIZE_WARNED.clear()
+        MG.set_mode(False)
+
+
 @T.test
 def mock_nv_states_show_by_name_on_the_charm():
     """Tester (master86): NV state Dopplezon + Just Hit ticked, "not on any charm". They were: the description
