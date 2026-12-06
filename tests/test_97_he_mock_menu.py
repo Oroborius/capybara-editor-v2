@@ -239,9 +239,45 @@ def mock_generator_plans_all_forty_ith_charm_swaps():
         T.check(any(row[1] == 'Regular charms in the stash' and 'by hand' in row[2]
                     for row in M.summary_rows(M.model_from_plan(plan, raw))), 'the summary explains the manual swap')
         page.ov['ith_charms'].set('61')
-        T.check(page.check() is None, 'the form rejects a stash overflow')
+        page.check()                                     # brought down to what the stash holds (M.fit), with why
+        T.check(int(page.ov['ith_charms'].get()) < 61, f"stash overflow brought down: {page.ov['ith_charms'].get()}")
         T.check('Stash is full' in page.err['ith_charms'].cget('text'), 'the form explains the stash overflow')
     finally:
+        page.reset_fields()
+        MG.set_mode(False)
+
+
+@T.test
+def loaded_fields_reach_the_plan_even_when_equal_to_the_preset():
+    """Tester 2026-12-06: Load current character filled Barbs 0 (as Mock High's own 0); the form sent only the
+    fields that differ from the preset, so Barbs was solved again (3767 levels: "need 122 lists, 100 free")."""
+    if not AVAILABLE:
+        T.skip('no 1.14d game data or sample character')
+    import mxl_mock as M
+    import mxl_mock_gui as MG
+
+    T.chartab()
+    MG.set_mode(True)
+    T.pump(10)
+    page = MG._state['page']
+    real = M.character_preset_fields, page._character
+    try:
+        page.reset_fields()
+        T.pump(3)
+        T.eq(str(page.pre['barbs']), '0', 'Mock High plans no Barbs by itself')
+        M.character_preset_fields = lambda ch: dict(thorns=3550, barbs=0, dr_total=11214, dr_pct=255)
+        page._character = lambda live=False: ('loaded.d2s', object())
+        page.load_character()
+        T.pump(3)
+        over = page.overrides()
+        T.eq((over.get('barbs'), over.get('thorns')), (0, 3550), 'the loaded Barbs 0 is sent, not solved again')
+        page.check()
+        T.check('levels need' not in page.err['barbs'].cget('text'), page.err['barbs'].cget('text'))
+        page.reset_fields()
+        T.eq(page.overrides(), {}, 'Reset forgets the loaded fields')
+    finally:
+        M.character_preset_fields, page._character = real[0], real[1]
+        del page._character
         page.reset_fields()
         MG.set_mode(False)
 

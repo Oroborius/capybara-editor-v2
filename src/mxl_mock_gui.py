@@ -333,6 +333,7 @@ def _validate(key, fields, pre):
 
 
 _PCACHE = {}
+PINNED = '\x00loaded'                   # never equal to a parsed field value (M.edited)
 
 
 def _prefill(key, **over):
@@ -691,6 +692,7 @@ class MockPage:
         self.ov, self.pre, self.err, self.src = {}, {}, {}, {}
         self.touched, self._filling = set(), False        # the fields the user changed (the rest stay solved)
         self.wanted = {}                  # field -> the typed value a full loadout brought down (tried again at every check)
+        self.pinned = set()               # fields Load current character filled: sent to the plan even when equal to the preset
         self.calced = set()               # fields Calc filled in (not typed): Oak Sage follows a life typed later
         self.field_tab, self.dyn_choice = {}, {}
         bg = _bg(left)
@@ -871,6 +873,7 @@ class MockPage:
         keys = [k for k in fields if k in self.ov]
         self._fill({k: (fields[k] if type(fields[k]) is bool else str(fields[k])) for k in keys}, keys, why='character')
         self.touched.update(keys)
+        self.pinned = set(keys)          # (tester: a loaded Barbs 0 equal to the preset was dropped and re-solved)
         self.wanted.clear()
         self.calced.clear()
         self.check()
@@ -1023,6 +1026,7 @@ class MockPage:
             self._show_errors({'': str(e)})
             return
         self.touched.clear()
+        self.pinned = set()
         self.wanted.clear()
         self.calced.clear()
         self._fill(self.pre, self.ov, why='reset')
@@ -1062,12 +1066,12 @@ class MockPage:
         down earlier is tried again first, so it comes back when lists are free. {field: message}."""
         form = self.form()
         typed = dict(form, **{k: v for k, v in self.wanted.items() if k in form})
-        vals, notes = M.fit(self.key(), typed, self.pre)
+        vals, notes = M.fit(self.key(), typed, self.pre_pinned())
         if 'life' in notes and 'oak' in self.calced & self.touched:     # Calc's Oak Sage, not a typed one: solve it again
             self.touched.discard('oak')
             self.calced.discard('oak')
             typed.pop('oak')
-            vals, notes = M.fit(self.key(), typed, self.pre)
+            vals, notes = M.fit(self.key(), typed, self.pre_pinned())
         self.wanted = {k: typed[k] for k in notes}
         self._fill(vals, [k for k in vals if str(vals[k]) != str(form.get(k))], why='at most')
         return notes
@@ -1078,7 +1082,7 @@ class MockPage:
         the re-check after a pause stays on the page you are on)."""
         notes = self._fit()
         sig = self._check_sig()
-        over, raw, P, errs = _validate(self.key(), self.form(), self.pre)
+        over, raw, P, errs = _validate(self.key(), self.form(), self.pre_pinned())
         self._sig = sig
         _mlog(f'mock check ({self.key()}): edited {sorted(self.form().items())}'
               + (f'; problems {dict(list(errs.items())[:4])}' if errs else ''))
@@ -1115,7 +1119,12 @@ class MockPage:
         return raw, P
 
     def overrides(self):
-        return M.edited(self.form(), self.pre)
+        return M.edited(self.form(), self.pre_pinned())
+
+    def pre_pinned(self):
+        """The preset values the form is compared with; a loaded field never counts as unchanged."""
+        pinned = getattr(self, 'pinned', ())
+        return dict(self.pre, **{k: PINNED for k in pinned if k in self.pre and str(self.ov[k].get()).strip()}) if pinned else self.pre
 
     def generate(self):
         """Write a new save under an unused name."""
