@@ -1297,6 +1297,38 @@ def staff_mods_of_a_wand_build_and_validate():
 
 
 @T.test
+def staff_mod_pairs_follow_the_per_slot_tier_rule():
+    """Each staff-mod slot rolls its own tier (base-2..base+1, base by ilvl > 11/18/24/36), so a set of skills is
+    possible exactly where every skill's own window holds the item level. Player: Dragon Talon (tier 1) + Fade
+    (tier 4) on a claw: base 3, item level 19-24 (rare: Dragon Talon needs boots, so six rerolls must fail);
+    Dragon Talon + a tier-5/6 skill never fit one item."""
+    need()
+    import mxl_legit
+    from mxl_rc_menu import _creator_for
+    if not mxl_legit.prepare():
+        T.skip('stock tables unavailable')
+    cr = _creator_for(T.chartab())
+    v = mxl_legit._validator()
+    code = next(c for c in cr.data.bases if cr.staffmod_class(c) == 'ass')
+    spec = cr.new_spec('magic', code)
+    names = {n.replace(' (rare)', ''): i for i, n, _m in cr.staffmod_choices(spec, any_level=True)}
+    dt, fade = names['Dragon Talon'], names['Fade']
+    T.eq(cr.staffmod_level_range(spec, [dt, fade]), (19, 24), 'Dragon Talon + Fade: item level 19-24 only')
+    T.eq(cr.staffmod_level_range(spec, [fade]), (19, 110), 'Fade alone')
+    top = max(names.values())
+    T.eq(cr.staffmod_tier(spec, top), 6, 'last skill is tier 6')
+    T.eq(cr.staffmod_level_range(spec, [dt, top]), None, 'tier 1 + tier 6 cannot roll together at any level')
+    # brute force the game rule: an item level allows a set when every tier is inside base-2..base+1
+    def possible(tiers, il):
+        b = 1 + sum(il > t for t in (11, 18, 24, 36))
+        return all(max(1, b - 2) <= t <= b + 1 for t in tiers)
+    for sk in ([dt, fade], [fade], [dt, top], [dt, names['Dragon Claw'], fade]):
+        ok = [il for il in range(1, 100) if possible([cr.staffmod_tier(spec, s) for s in sk], il)]
+        rng = cr.staffmod_level_range(spec, sk)
+        T.eq(rng and [il for il in range(1, 100) if rng[0] <= il <= rng[1]], ok or None, f'range matches the rule {sk}')
+
+
+@T.test
 def staff_mods_section_is_in_the_gui_for_a_wand_only():
     need()
     win = T.chartab()
