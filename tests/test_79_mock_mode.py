@@ -775,13 +775,14 @@ def typed_prayer_counts_on_a_funky_preset():
 
 @T.test
 def flat_absorb_counts_in_the_total_absorb():
-    """The total absorb of an element = by-level lines x clvl / 8 + the by-time line + the flat absorb lines."""
+    """The total absorb of an element = by-level lines x clvl / 8 + the by-time lines + the flat absorb lines."""
     E = engine()
     M = E.M
     pre = M.prefill('mock_high')
     a = M.fit('mock_high', {'abs_cold': '9999999', 'abs_flat': '0'}, pre)[0]['abs_cold']
     b, notes = M.fit('mock_high', {'abs_cold': '9999999', 'abs_flat': '5000'}, pre)
-    T.eq(int(b['abs_cold']) - int(a), 5000, 'the flat absorb raises the maximum')
+    # the maximum fills every list's flat line (127) last; a typed flat total takes its own lines (5000: 40 of them)
+    T.eq(int(b['abs_cold']) - int(a), 5000 - 127 * -(-5000 // 127), 'the typed flat lines replace the planned ones')
     T.check('5000 flat' in notes['abs_cold'] and 'by time' in notes['abs_cold'], notes['abs_cold'])
     raw, P = M.generate('mock_high', 'Fa', abs_cold=150000, abs_flat=5000)
     m = M.model_from_plan(P, raw)
@@ -1218,17 +1219,22 @@ def rule_holy_shield_off_by_default():
 def rule_absorb_need_filled_by_level_then_by_time():
     """User rule 5 (reference calculator): the absorb need is 8388607 x 0.17 x 0.6 x (100 - res) / 100 (res 75 ->
     213909.4785); absorb by character level first (63 x clvl / 8 a line, one per list), the rest by time in 767
-    lines. In game (2026-11-22 duels) by time works on gear / jewels, not on charms, and the game sums the RAW
-    fields of several lines into one, so the plan writes ONE by-time line (at most 767) per element on a jewel or
-    gear magic list; the analyzer models the summed field and warns on charm / stacked lines."""
+    lines. By time works on gear / jewels, not on charms. User 2026-12-06: by time is 767 PER list and the lines
+    add; the order is by level, then by time, then flat (127 a line); the analyzer adds the by-time lines and warns
+    on charm lines."""
     M = engine().M
     T.eq(float(M.absorb_need(75)), 213909.4785, 'need at res 75')
-    T.eq(M.absorb_fill(M.absorb_need(75), 127, 178), (178, [767]), '178 by clvl + one 767 line')
-    T.eq(M.absorb_fill(1000, 127, 178), (1, []), 'under one by-clvl line: one by-clvl line')
-    T.eq(M.absorb_fill(1000, 127, 0), (0, [767]), 'no list free: one by-time line, capped at 767')
-    T.eq(M.abs_time_game([M.abs_time_raw(767), M.abs_time_raw(10)]), 10, 'game: 767 + 10 lines decode as 10')
-    T.eq(M.abs_time_game([4194303] * 2), 767, 'game: 767 + 767 is still 767')
-    T.eq(M.absorb_fill(M.absorb_need(75), 127, 300), (214, []), 'more lists: by clvl only, rounded up to the need')
+    need = M.absorb_need(75)
+    lvl, tv, fl = M.absorb_layers(need, 127, 178, 93, True, exact=False)
+    T.eq((len(lvl), sum(tv) >= need - 178 * M.Fraction(63 * 127, 8), all(v <= 767 for v in tv), fl),
+         (178, True, True, []), '178 by clvl, the rest in 767 by-time lines')
+    T.eq(len(tv), -(-int(need - 178 * M.Fraction(63 * 127, 8)) // 767), 'as many by-time lines as the rest needs')
+    T.eq(M.absorb_layers(1000, 127, 178, 93, True, exact=False), ([63], [], []), 'under one by-clvl line: one line')
+    lvl, tv, fl = M.absorb_layers(10 ** 6, 127, 10, 2, True, exact=True)
+    T.eq((lvl, tv, sum(fl)), ([63] * 10, [767, 767], min(127 * 10, 10 ** 6)), 'level, then 2 by time, then flat (capped)')
+    lvl, tv, fl = M.absorb_layers(10 ** 6, 127, 10, 2, False, exact=True)
+    T.eq((tv, len(fl)), ([], 10), 'by time off: level, then flat')
+    T.eq(M.absorb_layers(need, 127, 300, 93, True, exact=False)[0], [63] * 214, 'more lists: by clvl only, rounded up')
     T.eq((M.abs_time_raw(767), M.abs_time_value(M.abs_time_raw(605)), M.abs_time_value(4194303)),
          (4194303, 605, 767), 'by-time field: time 3, min = max, stored +256')
     T.eq(M.DEFAULTS['abs_time'], True, 'by time on where the need requires it')
@@ -1241,7 +1247,6 @@ def rule_absorb_need_filled_by_level_then_by_time():
             a = A[name]
             T.eq(sum(1 for x in L if x[2] == sid_l), a['lvl'], f'{key} {name}: by-clvl lines')
             bt = [x for x in L if x[2] == sid_t]
-            T.check(len(bt) <= 1, f'{key} {name}: at most one by-time line')
             T.check(all(k == 'jewel' or k == 'gear' and i == 0 for k, i, _, _ in bt), f'{key} {name}: on gear / a jewel')
             T.eq(sum(M.abs_time_value(x[3]) for x in bt), sum(a['time']), f'{key} {name}: by time')
             if a['res'] <= M.HELL_RES:
@@ -1253,10 +1258,17 @@ def rule_absorb_need_filled_by_level_then_by_time():
         T.eq(st.get('absorb'), M.WARN if short else M.GOOD, f'{key}: absorb check with worn set bonuses')
         T.check('abs_time' not in st, f'{key}: no by-time warning on a generated file')
     P = M.plan('mock_high', 'Abs')
-    T.eq((P['o']['absorb']['cold']['lvl'], P['o']['absorb']['cold']['time']), (178, [767]), 'mock_high cold')
+    T.eq((P['o']['absorb']['cold']['lvl'], P['o']['absorb']['cold']['time']), (178, [767]),
+         'mock_high cold, the preset need: 178 by clvl + one by-time line (the 8 KB budget)')
+    lv, tv = 178 * M.Fraction(63 * 127, 8), 0
+    raw, P = M.generate('mock_high', 'AbsT', abs_cold=int(lv) + 3 * 767, ignore_fs=True)
+    a = P['o']['absorb']['cold']
+    T.eq((a['lvl'], len(a['time']), int(a['total'])), (178, 3, int(lv) + 3 * 767), 'a typed total: by time 767 per list')
+    T.eq(int(M.analyze(M.model_from_plan(P, raw))['values']['absorb']['cold']['total']), int(lv) + 3 * 767,
+         'the analyzer adds the by-time lines')
     raw, P = M.generate('mock_high', 'Abs', abs_time=False)
     T.check(not [x for x in _lines(P) if x[0] in (288, 289, 290)], 'by time off on request')
-    # clone-style by-time lines: on a charm they count 0, stacked on gear they decode as one field
+    # by-time lines: on a charm they count 0, on jewels / gear they add
     raw, P = M.generate('mock_high', 'Abs', abs_time=False)
     base = M.analyze(M.model_from_plan(P, raw))['values']['absorb']['cold']['total']
     charm = next(u for u in P['units'] if u.kind == 'charm')
@@ -1269,7 +1281,7 @@ def rule_absorb_need_filled_by_level_then_by_time():
         j.slots[0].add(288, M.abs_time_raw(767))
     r = M.analyze(M.model_from_plan(P, M.build(P)))
     T.eq((r['values']['absorb']['cold']['total'] - base, {c[0]: c[3] for c in r['checks']}.get('abs_time')),
-         (767, M.WARN), 'two jewel lines: one 767 field and a warning')
+         (2 * 767, None), 'two jewel lines add, no warning')
 
 
 @T.test

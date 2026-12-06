@@ -910,6 +910,9 @@ ABS_LVL_LINE = 63                    # absorb by character level line value (x c
 # (1.13c D2Common: the stat getter sums child lists, then op 6 decodes once), so 10 + 10 soaked all (one 10 did
 # not) - several lines give one garbled field, not the sum. So: one by-time line per element, on gear / a jewel.
 ABS_TIME_KINDS = ('gear', 'jewel', 'set')
+# user (2026-12-06), replaces the "one by-time line" rule above: by time is 767 PER list (gear / jewel lists, not
+# charms) and the lines add; flat absorb adds too. Order of efficiency: by level, then by time, then flat.
+ABS_FLAT_LINE = 127                  # flat absorb (143 / 145 / 149) per line
 # per element: (name, flat res, max res, res / lvl, absorb / lvl, absorb by time)
 ABS_FLAT_ID = {'cold': 149, 'fire': 143, 'light': 145}   # flat absorb: adds to the by-level and by-time absorb
 ELEMENTS = (('cold', 43, 44, 230, 234, 288), ('fire', 39, 40, 231, 235, 289), ('light', 41, 42, 232, 236, 290))
@@ -933,6 +936,28 @@ def thorns_dtm(ret_es, es=ES_ABSORB, tk=31):
 def absorb_need(res):
     """Absorb that soaks one capped elemental hit: 8388607 x PvP x 0.6 x (100 - res) / 100."""
     return Fraction(ROLL) * PVP * Fraction(6, 10) * (100 - Fraction(res)) / 100
+
+
+def absorb_layers(amount, clvl, nl, nt, by_time, exact, nf=None):
+    """(by-level line values, by-time values, flat values) carrying `amount` (user 2026-12-06: by level first, then
+    by time at most 767 per by-time list (nt of them), then flat at most 127 per list), capped at what the lists
+    hold. exact: the last by-level line is smaller so the sum lands on the amount; else whole 63 lines (rounded up
+    while lists are free) - the need of a capped hit."""
+    amount = Fraction(amount)
+    if exact or not by_time:
+        V = int(amount * 8 // clvl) if exact and by_time else -(-int(math.ceil(amount * 8)) // clvl)
+        lvl = split(min(V, ABS_LVL_LINE * nl), ABS_LVL_LINE)
+    else:
+        lvl = [ABS_LVL_LINE] * max(0, min(nl, math.ceil(amount / Fraction(ABS_LVL_LINE * clvl, 8))))
+    rest = amount - Fraction(sum(lvl) * clvl, 8)
+    tv, fl = [], []
+    if rest > 0 and by_time and nt:
+        t = min(math.ceil(rest), ABS_TIME_MAX * nt)
+        tv = split(t, ABS_TIME_MAX)
+        rest -= t
+    if rest > 0:
+        fl = split(min(math.ceil(rest), ABS_FLAT_LINE * (nl if nf is None else nf)), ABS_FLAT_LINE)
+    return lvl, tv, fl
 
 
 def absorb_fill(need, clvl, lines):
@@ -1437,7 +1462,7 @@ def analyze(model, side=None, bo=False, energy=False, *, targets=None):
                     raws.setdefault(sid, []).append(x)
                 else:
                     on_charm += 1
-    tv = {sid: abs_time_game(r) for sid, r in raws.items()}
+    tv = {sid: sum(abs_time_value(x) for x in r) for sid, r in raws.items()}     # the lines add (user 2026-12-06)
     v['absorb_time'] = sum(tv.values())
     v['absorb_time_lines'] = (sum(len(r) for r in raws.values()), on_charm,
                               sum(abs_time_value(x) for r in raws.values() for x in r))
@@ -1582,11 +1607,9 @@ def analyze(model, side=None, bo=False, energy=False, *, targets=None):
             + (f"; {float(v['thorns_dtm']):.0f} mana damage per hit on the target (TK {target_tk})"
                if safe else ''), GOOD if safe else WARN)
     n_t, n_c, face = v['absorb_time_lines']
-    if n_c or n_t > len(raws):
-        add('abs_time', 'Absorb by time', (f"{n_c} line(s) on charms absorb nothing in game; " if n_c else '')
-            + (f"{n_t} gear / jewel lines (face {face}) count as ONE field in game: {v['absorb_time']} "
-               "(the game sums their raw values); one line per element on gear or a jewel"
-               if n_t > len(raws) else 'put by-time absorb on gear or a jewel'), WARN)
+    if n_c:
+        add('abs_time', 'Absorb by time', f"{n_c} line(s) on charms absorb nothing in game; put by-time absorb on "
+            "gear or a jewel", WARN)
     if v['absorb'] or v['absorb_time']:
         parts, short = [], []
         for name, a in v['absorb'].items():
@@ -2274,7 +2297,9 @@ def _plan(preset='mock_high', name='Mock', **over):
         + CHARM_COUNT
     for el in ('cold', 'fire', 'light'):                # the typed TOTAL resist -> the per-level sum
         o['rl_' + el] = res_lvl_for(o['res_' + el], o['res_flat'], o['level'])
-    o['absorb'] = absorb_plan(o, nl_est)
+    gear_a = list(GEAR) + ([weapon_gear(o['weapon_base'])] if o['weapon'] and not o['ith_weapon'] else [])
+    nt_est = len(gear_a) + sum(2 * JEWELS for g in gear_a if g[4])      # by time: each item's own list, every jewel list
+    o['absorb'] = absorb_plan(o, nl_est, nt_est)
     abs_max = max([a['total'] for a in o['absorb'].values()] or [0])
     if not o['exact']:
         # the overheal-safe mana (absorb heal cannot overflow it): the cap of an auto mana, and the new target when
@@ -2918,10 +2943,11 @@ def _switch_regen(gear, regen, shared_med, warmth, *, manual, no_med=False):
     regen.update(med=med, pct=min(pct, max_pct))
 
 
-def absorb_plan(o, nl):
+def absorb_plan(o, nl, nt=1):
     """{element: dict(res, need, lvl (by-clvl lines), time (by-time values), total)} of the plan: the Hell
     resistance the options give, the absorb that soaks a capped hit at that resistance, filled with absorb by
-    character level first (one 63 line per list) and the rest by time (one line of at most 767). By time
+    character level first (one 63 line per list) and the rest by time (one line of at most 767). A TYPED total
+    (user 2026-12-06): by level, then by time 767 per gear / jewel list (nt), then flat 127 per list. By time
     only where the form allows it and the need is in reach of the lists; an element without
     resistance (-100) gets the by-clvl lines only (its need is out of reach)."""
     out = {}
@@ -2935,22 +2961,19 @@ def absorb_plan(o, nl):
         need = absorb_need(res)
         typed = int(o.get('abs_' + name) or 0)         # a typed TOTAL absorb for this element replaces the need
         fa = max(0, int(o.get('abs_flat') or 0)) if typed else 0      # the flat absorb lines count in that total
-        vals = None
+        fl = []
         if typed and typed <= fa:
             vals, tv = [], []
         elif typed:
-            vals, tv = absorb_fill_exact(typed - fa, clvl, nl)
-            n = len(vals)
-            if tv and not by_time:
-                vals, tv = split(min(63 * nl, -(-(typed - fa) * 8 // clvl)), ABS_LVL_LINE), []
-                n = len(vals)
-        else:
-            n, tv = absorb_fill(need, clvl, nl)
-        if tv and not typed and (not by_time or res <= HELL_RES or len(tv) > nl):
-            n, tv = nl, []                              # no by time: every list's by-clvl line
-        out[name] = dict(res=res, need=need, lvl=n, time=tv, vals=vals, flat=fa,
-                         total=(Fraction(sum(vals) * clvl, 8) if vals is not None else Fraction(ABS_LVL_LINE * clvl, 8) * n)
-                         + sum(tv) + fa)
+            typed_flat = max(0, int(o.get('abs_flat') or 0))          # the flat field's own lines take lists too
+            nf = max(0, nl - -(-typed_flat // ABS_FLAT_LINE))
+            vals, tv, fl = absorb_layers(typed - fa, clvl, nl, nt, by_time, exact=True, nf=nf)
+        elif res <= HELL_RES:                           # no resist: the need is out of reach, by-clvl lines only
+            vals, tv = [ABS_LVL_LINE] * nl, []
+        else:                                           # the preset's own need: one by-time line, no flat (the
+            vals, tv, _ = absorb_layers(need, clvl, nl, 1, by_time, exact=False)   # 8 KB budget); typed totals use them all
+        out[name] = dict(res=res, need=need, lvl=len(vals), time=tv, vals=vals, flat=fa, flat_vals=fl,
+                         total=Fraction(sum(vals) * clvl, 8) + sum(tv) + sum(fl) + fa)
     return out
 
 
@@ -2981,8 +3004,18 @@ def _fill_absorb(P):
         # by time only where the game applies it (ABS_TIME_KINDS): a jewel, else a gear item's own magic list
         free = iter([s for s in side_a if s.ok(sid_t) and (s.unit.kind == 'jewel' or
                                                              s.unit.kind == 'gear' and s.idx == 0)])
+        free = list(free)
+        if len(a['time']) > len(free):
+            raise PlanError(f"{name} absorb by time: {len(a['time'])} lines, {len(free)} gear / jewel lists free",
+                            key='abs_' + name)
         for v, s in zip(a['time'], free):
             s.add(sid_t, abs_time_raw(v))
+        sid_f = ABS_FLAT_ID[name]
+        room = [s for s in side_a if s.ok(sid_f)]
+        if len(a.get('flat_vals') or ()) > len(room):
+            raise PlanError(f"{name} flat absorb: {len(a['flat_vals'])} lines, {len(room)} lists free", key='abs_' + name)
+        for v, s in zip(a.get('flat_vals') or (), room):
+            s.add(sid_f, v)
     # the role's bulk (clone profile): replenish life (reference funky: on every list), a Host resist by level
     rep = [BULK_REPLENISH] if o['replenish'] else []
     bulk = (list(BULK_HOST_RES) if o['position'] == 'Host' else []) + rep
@@ -3861,7 +3894,9 @@ def fit(preset, fields, pre):
             k, top = 'abs_' + name, int(a['total'])
             if k in fields and (_parse(k, fields[k]) or 0) > top + 8:
                 fields[k], notes[k] = str(top), (f"at most {top} ({len(P['lists'])} stat lists by level"
-                                                 + (', 1 by time' if a['time'] else '') + (f", {a['flat']} flat" if a.get('flat') else '') + ')')
+                                                 + (f", {len(a['time'])} by time" if a['time'] else '')
+                                                 + (f", {len(a['flat_vals'])} flat" if a.get('flat_vals') else '')
+                                                 + (f", {a['flat']} flat typed" if a.get('flat') else '') + ')')
         break
     return fields, notes
 
