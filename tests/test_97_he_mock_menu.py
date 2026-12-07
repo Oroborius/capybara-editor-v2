@@ -342,6 +342,14 @@ def mock_save_warns_once_about_a_file_over_8_kb():
         T.eq(settings.get(MG.SIZE_WARNING_SETTING), False, "Don't remind me switches it off")
         MG._SIZE_WARNED.clear()
         T.eq(save(), 0, 'switched off: no warning')
+        menu = cw.he_menu                            # Menu > 'Mock: warn over 8 KB' turns it back on
+        menu.tk.call(menu.cget('postcommand'))
+        idx = {menu.entrycget(i, 'label'): i for i in range(menu.index('end') + 1) if menu.type(i) == 'checkbutton'}
+        T.eq(cw.he_size_warning_var.get(), False, 'the menu shows the warning as off')
+        answer('OK')
+        menu.invoke(idx['Mock: warn over 8 KB'])
+        T.check(settings.get(MG.SIZE_WARNING_SETTING) is not False, 'the menu switch turns the warning on')
+        T.eq(save(), 1, 'switched on again: warned')
         MG.set_mode(False)
         T.pump(4)
         settings.put(MG.SIZE_WARNING_SETTING, None)

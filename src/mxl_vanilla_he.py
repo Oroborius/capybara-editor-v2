@@ -849,6 +849,11 @@ def chrome(win, bottom, actions):
                              command=lambda: mxl_mock_gui.set_mode(mock_mode.get()))
         menu.add_command(label='Open Mock Tools', command=lambda: win.he_embed.toggle(mxl_mock_gui.TAB))
         mock_tools_index = menu.index('end')
+        import settings as _settings
+        size_var = tk.BooleanVar(menu, value=_settings.get(mxl_mock_gui.SIZE_WARNING_SETTING) is not False)
+        menu.add_checkbutton(label='Mock: warn over 8 KB', variable=size_var,     # turns 'Don't remind me' back on
+                             command=lambda: _settings.put(mxl_mock_gui.SIZE_WARNING_SETTING, bool(size_var.get())))
+        win.he_size_warning_var = size_var
 
     # the other tabs as buttons right of Menu: they open their page inside this window (see EmbedHost)
     win.he_tab_buttons = {}
@@ -903,10 +908,12 @@ def chrome(win, bottom, actions):
             except tk.TclError:
                 pass
 
-    if mock_mode is not None:
-        menu.configure(postcommand=lambda: menu.entryconfigure(
-            mock_tools_index, state='normal' if mock_mode.get() else 'disabled'))
     import settings
+    if mock_mode is not None:
+        def mock_post():
+            menu.entryconfigure(mock_tools_index, state='normal' if mock_mode.get() else 'disabled')
+            size_var.set(settings.get(mxl_mock_gui.SIZE_WARNING_SETTING) is not False)
+        menu.configure(postcommand=mock_post)
     for key, label in (('autosave', 'Autosave'), ('auto_reload', 'Auto-reload')):
         var = tk.BooleanVar(menu, value=settings.get(key) is not False)          # both on unless switched off
 
