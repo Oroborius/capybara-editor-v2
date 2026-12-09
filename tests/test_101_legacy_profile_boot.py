@@ -117,15 +117,13 @@ if failure:
     import mxl_boot
     if failure == 'timeout':
         mxl_boot.PROFILE_TIMEOUT = 1
-    run = subprocess.run
-    def crash_worker(command, **kwargs):
-        if command[1] == '-c' and '_extract_worker' in command[2]:
-            code = "import os,sys; open(sys.argv[1], 'w').write('last archive opened'); os._exit(86)"
-            if failure == 'timeout':
-                code = code.replace('os._exit(86)', 'import time; time.sleep(60)')
-            command = [sys.executable, '-c', code, command[-1]]
-        return run(command, **kwargs)
-    subprocess.run = crash_worker
+    def crash_worker(game_dir, output, transcript):
+        open(transcript, 'w').write('last archive opened')
+        if failure == 'timeout':
+            import time
+            time.sleep(60)
+        return 86
+    mxl_boot._extract_worker = crash_worker
 from capybara_editor import main
 original = messagebox.showerror
 def show(title, message, **kwargs):
@@ -190,13 +188,13 @@ def sharing_violation_retries_after_worker_cleanup():
 
     calls = []
 
-    def run(command, **kwargs):
-        work_data = Path(command[-2])
+    def run(game_dir, output, transcript):
+        work_data = Path(output)
         work_data.mkdir()
         calls.append(work_data.parent)
         status = 2 if len(calls) == 1 else 0
         (work_data / 'install.json').write_text('partial' if status else 'replacement')
-        return subprocess.CompletedProcess(command, status)
+        return status
 
     def retry(title, message):
         T.eq(message, 'Close Diablo II and press Retry.', 'actionable retry instructions')
@@ -204,7 +202,7 @@ def sharing_violation_retries_after_worker_cleanup():
         T.check(not calls[0].exists(), 'failed work directory removed before Retry')
         return True
 
-    with patch('subprocess.run', side_effect=run), patch.object(
+    with patch('mxl_boot._extract_worker', side_effect=run), patch.object(
             messagebox, 'askretrycancel', side_effect=retry) as dialog:
         extract_profile(str(root), str(out))
     T.eq(dialog.call_count, 1, 'one retry dialog')

@@ -39,6 +39,7 @@ def _extract_worker(game_dir, output, transcript):
     with open(transcript, 'w', encoding='utf-8') as trace:
         handler = logging.StreamHandler(trace)
         log.addHandler(handler)
+        level = log.level
         log.setLevel(logging.INFO)
         faulthandler.enable(file=trace)
         try:
@@ -58,6 +59,7 @@ def _extract_worker(game_dir, output, transcript):
         finally:
             faulthandler.disable()
             log.removeHandler(handler)
+            log.setLevel(level)
     return 0
 
 
@@ -76,9 +78,31 @@ def extract_profile(game_dir, out):
                 raise
 
 
+def _run_extract(args):
+    """Run _extract_worker in a thread of the editor itself and wait at most PROFILE_TIMEOUT seconds. Not a second
+    copy of the exe: an unsigned exe that relaunches itself and then writes many files is what antivirus heuristics
+    (Defender Bearfoos.B!ml) flag. A thread cannot be killed: on a timeout it is left to finish in the background
+    (daemon) and the caller reports the error. Returns the worker's exit code."""
+    import threading
+
+    box = {}
+
+    def work():
+        try:
+            box['code'] = _extract_worker(*args)
+        except BaseException:
+            box['code'] = 1
+
+    thread = threading.Thread(target=work, name='extract-profile', daemon=True)
+    thread.start()
+    thread.join(PROFILE_TIMEOUT)
+    if thread.is_alive():
+        raise TimeoutError
+    return box.get('code', 1)
+
+
 def _extract_profile_once(game_dir, out):
-    """Run MPQ decompression in a process the editor can terminate and diagnose."""
-    import subprocess
+    """Run MPQ decompression with a time limit and a transcript for diagnosis."""
     from tempfile import TemporaryDirectory
 
     from mxl_log import log
@@ -87,30 +111,23 @@ def _extract_profile_once(game_dir, out):
     started = perf_counter()
     parent = os.path.dirname(os.path.abspath(out))
     os.makedirs(parent, exist_ok=True)
-    with TemporaryDirectory(prefix='extract-', dir=parent) as work:
+    with TemporaryDirectory(prefix='extract-', dir=parent, ignore_cleanup_errors=True) as work:
         data = os.path.join(work, 'data')
         transcript = os.path.join(work, 'extraction.log')
         args = [game_dir, data, transcript]
-        if getattr(sys, 'frozen', False):
-            command = [sys.executable, _PROFILE_WORKER, *args]
-        else:
-            code = ('import sys; sys.path.insert(0, sys.argv.pop(1)); '
-                    'from mxl_boot import _extract_worker; sys.exit(_extract_worker(*sys.argv[1:]))')
-            command = [sys.executable, '-c', code, os.path.dirname(os.path.abspath(__file__)), *args]
-        env = dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT='1')
         try:
-            result = subprocess.run(command, timeout=PROFILE_TIMEOUT, env=env, check=False)
-        except subprocess.TimeoutExpired as error:
+            code = _run_extract(args)
+        except TimeoutError as error:
             raise RuntimeError(f'Game data extraction exceeded {PROFILE_TIMEOUT} seconds for {game_dir}.') from error
         finally:
             if os.path.isfile(transcript):
                 with open(transcript, encoding='utf-8', errors='replace') as trace:
                     for line in trace:
                         log.info('extraction: %s', line.rstrip())
-        if result.returncode == _ARCHIVE_LOCK_EXIT:
+        if code == _ARCHIVE_LOCK_EXIT:
             raise ProfileArchiveLocked(f'A game archive is locked in {game_dir}.')
-        if result.returncode or not os.path.isfile(os.path.join(data, 'install.json')):
-            raise RuntimeError(f'Game data extraction failed for {game_dir} (worker exit {result.returncode}).')
+        if code or not os.path.isfile(os.path.join(data, 'install.json')):
+            raise RuntimeError(f'Game data extraction failed for {game_dir} (worker exit {code}).')
         _publish_data(data, out)
     phase('extract profile data', started)
 
