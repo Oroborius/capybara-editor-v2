@@ -1544,9 +1544,11 @@ def nv_states_use_the_dev_kit_names():
     picks = state_names_sorted(win.data)
     T.eq(len(picks), 185, 'the picker lists all 185 states, 0-184')
     T.eq(len({label for label, _sid in picks}), 185, 'every label unique')
-    T.eq(picks[86], ('86 - Just Hit', 86), 'numbered, by id')
-    T.eq(picks[101], ('101 - Holy Shield', 101), '101')
-    T.eq(picks[139][0], '139 - Wolf (state only: no shapeshift from items)', 'wolf does not morph from an item')
+    T.eq([n.casefold() for n, _ in picks], sorted(n.casefold() for n, _ in picks), 'by name (user 2026-12-09)')
+    by_id = {sid: label for label, sid in picks}
+    T.eq(by_id[86], 'Just Hit (86)', 'number after the name')
+    T.eq(by_id[101], 'Holy Shield (101)', '101')
+    T.eq(by_id[139], 'Wolf (139) (state only: no shapeshift from items)', 'wolf does not morph from an item')
     blob = bytes.fromhex('4a4d100080006400403ad616030200000080bf0000c458157269cc4ff67bf537f67bf51ff67bf567f7affbd5fd54ff53ff52ff88fe87fe62c0fe07')
     rec, _n = decode_item(blob, win.data)
     lines = [str(vanilla_stat_value(win.data, x['id'], x.get('param'), x['value'])) for x in rec['stats'] if x['id'] == 98]

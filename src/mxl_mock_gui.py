@@ -40,7 +40,7 @@ def _label_name(label):
     return parts[1] if len(parts) > 1 else str(label)
 
 
-def next_match(labels, current, char):
+def next_match(labels, current, char, whole=False):
     """Index of the next label whose displayed name starts with char, searching after `current` (-1 = none) and
     wrapping round (the current one last); None when no name starts with it."""
     c = str(char or '').casefold()
@@ -49,14 +49,14 @@ def next_match(labels, current, char):
         return None
     for step in range(1, n + 1):
         i = (current + step) % n
-        if _label_name(labels[i]).casefold().startswith(c):
+        if (str(labels[i]) if whole else _label_name(labels[i])).casefold().startswith(c):
             return i
     return None
 
 
-def letter_jump(combo):
+def letter_jump(combo, whole=False):
     """A letter key on a readonly Combobox selects the next entry starting with it; in its open dropdown it moves
-    the highlight there (cycling, wrapping)."""
+    the highlight there (cycling, wrapping). whole: match the whole label, not the words after its code."""
     def values():
         return list(combo.cget('values'))
 
@@ -64,7 +64,7 @@ def letter_jump(combo):
         if not event.char or not event.char.isprintable() or event.char.isspace():
             return None
         labels = values()
-        i = next_match(labels, combo.current(), event.char)
+        i = next_match(labels, combo.current(), event.char, whole)
         if i is not None:
             combo.current(i)
             combo.event_generate('<<ComboboxSelected>>')
@@ -76,7 +76,7 @@ def letter_jump(combo):
         call = combo.tk.call
         labels = list(call(lb, 'get', 0, 'end'))
         sel = call(lb, 'curselection')
-        i = next_match(labels, int(sel[0]) if sel else -1, char)
+        i = next_match(labels, int(sel[0]) if sel else -1, char, whole)
         if i is not None:
             call(lb, 'selection', 'clear', 0, 'end')
             call(lb, 'selection', 'set', i)

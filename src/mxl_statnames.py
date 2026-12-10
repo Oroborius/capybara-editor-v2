@@ -951,9 +951,9 @@ def state_names_sorted(data):
     """[(state name, state id)] sorted by name, for the state stat's (98) param dropdown: every state of
     the states table (named by its buff icon, the skills that set it, or its own row)."""
     vanilla = _vanilla_state_names() if _is_vanilla() else {}
-    if vanilla:                  # vanilla: all 185 NV states by number ("101 - Holy Shield"), none merged or dropped
-        return [(f'{sid} - {name}' + (f' ({VANILLA_STATE_NOTES[sid]})' if sid in VANILLA_STATE_NOTES else ''), sid)
-                for sid, name in sorted(vanilla.items())]
+    if vanilla:                  # vanilla: all 185 NV states by name, number after it ("Holy Shield (101)") (user 2026-12-09)
+        return sorted(((f'{name} ({sid})' + (f' ({VANILLA_STATE_NOTES[sid]})' if sid in VANILLA_STATE_NOTES else ''), sid)
+                       for sid, name in vanilla.items()), key=lambda x: (x[0].casefold(), x[1]))
     out = []
     for sid in sorted(set(_state_skills(data)) | set(_state_icon_names(data)) | set(_state_row_names(data))):
         n = state_name(data, sid)

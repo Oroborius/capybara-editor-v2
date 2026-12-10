@@ -1312,7 +1312,9 @@ class ItemEdit(ItemPanes):
 
         self.attribute_tree(choices, current['id'] if current else None, pick)
         value = ttk.Combobox(self.details, width=12)
-        param = ttk.Combobox(self.details, width=25)
+        param = ttk.Combobox(self.details, width=25, height=20)
+        from mxl_mock_gui import letter_jump
+        letter_jump(param, whole=True)                  # a letter jumps to the next name starting with it
         params = {}
         skill_level = tk.StringVar(value='1')
         level = ttk.Entry(self.details, textvariable=skill_level, width=6)
@@ -1373,7 +1375,8 @@ class ItemEdit(ItemPanes):
             bits = param_bits(data, sid)
             if bits:
                 params.update(skill_tab_choices(data) if sid == 188 else param_choices(data, sid))
-            param.configure(values=tuple(params), state='normal' if bits else 'disabled')
+            # named params: a real dropdown (pick only; a typed name crashed Apply), plain numbers: typed
+            param.configure(values=tuple(params), state='readonly' if params else 'normal' if bits else 'disabled')
             raw = (current.get('param') or 0) if same else 0
             skill = sid != 188 and param_kind(sid) == 'skill'
             level.configure(state='normal' if skill else 'disabled')
@@ -1410,7 +1413,15 @@ class ItemEdit(ItemPanes):
                     raw = None
                     bits = param_bits(data, sid)
                     if bits:
-                        raw = params[param.get()] if param.get() in params else int(param.get(), 0)
+                        text = param.get().strip()
+                        raw = params.get(text)
+                        if raw is None:
+                            raw = next((v for n, v in params.items() if n.casefold() == text.casefold()), None)
+                        if raw is None:
+                            try:
+                                raw = int(text, 0)
+                            except ValueError:
+                                raise ValueError(f'Pick the parameter from the list ({text!r} is not one).') from None
                         if sid != 188 and param_kind(sid) == 'skill':
                             raw, why = encode_skill_param(data, sid, f'#{raw}', int(skill_level.get()))
                             if why:
